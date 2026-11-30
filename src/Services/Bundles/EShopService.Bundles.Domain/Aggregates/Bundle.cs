@@ -119,6 +119,12 @@ public sealed class Bundle
 
     public void Archive() => Status = BundleStatus.Archived;
 
+    public void EnsureCanBeDeleted()
+    {
+        if (Status != BundleStatus.Draft)
+            throw new BundleDeletionNotAllowedException(Id.Value, Status.ToString());
+    }
+
     public BundleItem GetItem(BundleItemId itemId)
     {
         var item = _items.FirstOrDefault(i => i.ItemId == itemId);

@@ -1,12 +1,11 @@
-using EShopService.Bundles.Application.Services;
-using EShopService.Bundles.Application.Services;
+using EShopService.Bundles.Application;
 using EShopService.Bundles.Infrastructure;
 using EShopService.Bundles.Infrastructure.Persistence.Seeders;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
-builder.Services.AddScoped<IBundleService, BundleService>();
+builder.Services.AddApplicationHandlers();
 builder.Services.AddInfrastructure(builder.Configuration);
 
 var app = builder.Build();

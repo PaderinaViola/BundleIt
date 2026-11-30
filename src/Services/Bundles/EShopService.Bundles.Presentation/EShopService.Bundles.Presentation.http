@@ -152,22 +152,21 @@ Accept: application/json
 ###
 
 ### ============================================================================
-### 11. DELETE - Delete the active bundle (204 No Content)
-### Removes the bundle and all associated items via cascading delete
-### Expected: 204 No Content (no response body)
-### Note: Uncomment after testing other operations
+### 11. DELETE - Attempt to delete the archived bundle (422 Unprocessable Entity)
+### Business rule violation: only Draft bundles may be deleted
+### Expected: 422 with error code "bundle.deletion_not_allowed"
 ### ============================================================================
-# DELETE {{BaseUrl}}/{{ActiveBundleId}}
-# Accept: application/json
+DELETE {{BaseUrl}}/{{ArchivedBundleId}}
+Accept: application/json
 
 ###
 
 ### ============================================================================
-### 12. GET - Attempt to retrieve deleted bundle (404 Not Found)
-### Expected: 404 Not Found
-### Note: Run this after step 11 to verify deletion
+### 12. DELETE - Delete a newly-created draft bundle (204 No Content)
+### Run request #4 first and replace {createdBundleId} with its returned ID.
+### Expected: 204 No Content (no response body)
 ### ============================================================================
-# GET {{BaseUrl}}/{{ActiveBundleId}}
+# DELETE {{BaseUrl}}/{createdBundleId}
 # Accept: application/json
 
 ###
@@ -182,7 +181,8 @@ Accept: application/json
 ### ? Not Found: Requesting non-existent bundle ? 404
 ### ? Created: Creating new bundle ? 201 with Location header
 ### ? Success: State transitions (publish, archive) ? 200 OK
-### ? No Content: Deleting resource ? 204 No Content
+### ? No Content: Deleting a Draft resource ? 204 No Content (step 12)
+### ? Invalid delete: Published/Archived resource ? 422 (step 11)
 
 ###
 

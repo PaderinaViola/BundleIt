@@ -63,6 +63,22 @@ Follow **Plan $\rightarrow$ Red $\rightarrow$ Green $\rightarrow$ Refactor + Mut
 1. Write xUnit tests from the Given-When-Then tables in `docs/architecture/stateDiagram-purchase.md` **before** writing production code.
 2. Run the full test and architecture guard suite:
    ```bash
-   dotnet test --configuration Release
+   dotnet build --no-restore
+   dotnet test --no-build
+   dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests" --no-build
    ```
 3. Perform a quick mutation sanity check (temporarily comment out a domain guard or invariant check to confirm the test suite turns RED, then restore it).
+
+---
+
+## 7. Summary of Architectural Guards (Fitness Functions FF-01 through FF-07)
+
+| ID | Layer / Scope | Rule | Verifiable via |
+|---|---|---|---|
+| **FF-01** | `*.Domain` | **0** NuGet deps on `*.Application`, `*.Infrastructure`, `*.Presentation`, `Microsoft.EntityFrameworkCore.*`, `Microsoft.AspNetCore.*`, `System.Text.Json`, `Npgsql` + **0** ORM/JSON attributes (`[Table]`, `[Key]`, `[Column]`, `[JsonPropertyName]`, etc.) | `CleanArchitectureGuardTests.FF01` + manual code review |
+| **FF-02** | `*.Domain` aggregates & entities | **0** `public set;` properties, **0** public parameterless constructors. State changes only via Ubiquitous Language methods & factory methods. | `CleanArchitectureGuardTests.FF02` + xUnit integration tests |
+| **FF-03** | `*.Application` | **0** references to `*.Infrastructure` or `*.Presentation`. All `*CommandHandler` and `*QueryHandler` classes must be `internal sealed`. | `CleanArchitectureGuardTests.FF03` + build verification |
+| **FF-04** | `*.Infrastructure.Acl` | External DTOs and translators must be `internal` (`!IsPublic`). Never leak ACL types into `IPort` signatures. | `CleanArchitectureGuardTests.FF04` + code review |
+| **FF-05** | Cross-context | **0** `<ProjectReference>` dependencies between `EShopService.<ContextA>.*` and `EShopService.<ContextB>.*` (except `BundleIt.SharedKernel`). Database migrations contain **0** cross-schema `FOREIGN KEY` constraints. | Manual schema + `.csproj` audit |
+| **FF-06** | HTTP responses | **100%** conform to `docs/contracts/openapi-billing.yaml`. All errors are `application/problem+json` with `errorCode` (RFC 9457). | Consumer-Driven Contract tests + schema validators |
+| **FF-07** | Runtime SLOs | $p_{95} < 400\text{ ms}$ latency, $< 0.1\%$ error rate. Idempotent operations with `Idempotency-Key` guarantee **0** duplicates. | Load tests + Chaos Engineering (Polly) tests |

@@ -1,5 +1,4 @@
 using EShopService.Bundles.Application.Repositories;
-using EShopService.Bundles.Application.Repositories;
 using EShopService.Bundles.Domain.Aggregates;
 using EShopService.Bundles.Domain.ValueObjects;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +25,12 @@ internal sealed class SqlBundleRepository : IBundleRepository
             .Include(b => b.Items)
             .ToListAsync(cancellationToken);
     }
+
+    public async Task AddAsync(Bundle bundle, CancellationToken cancellationToken = default) =>
+        await _dbContext.Bundles.AddAsync(bundle, cancellationToken);
+
+    public Task SaveChangesAsync(CancellationToken cancellationToken = default) =>
+        _dbContext.SaveChangesAsync(cancellationToken);
 
     public async Task SaveAsync(Bundle bundle, CancellationToken cancellationToken = default)
     {

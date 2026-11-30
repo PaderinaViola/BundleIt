@@ -1,0 +1,359 @@
+# GitHub Copilot Instructions for BundleIt (`EShopService`)
+
+This document is the **GitHub Copilot-compatible** subset of [`AGENTS.md`](../AGENTS.md) in the root of the repository. Use these rules when working with AI code generation in this project.
+
+---
+
+## 1. Architecture & Layering Rules
+
+### 1.1 Domain Layer (`*.Domain`) — Absolute Purity
+
+**Domain assemblies (`EShopService.*.Domain` and `BundleIt.SharedKernel`) must have:**
+
+- ? **0 NuGet package dependencies** beyond `System.*` (BCL only)
+- ? **0 EF Core references** (`Microsoft.EntityFrameworkCore.*`)
+- ? **0 ASP.NET references** (`Microsoft.AspNetCore.*`)
+- ? **0 JSON/XML serialization attributes** (`[JsonPropertyName]`, `[XmlElement]`)
+- ? **0 ORM attributes** (`[Table]`, `[Key]`, `[Column]`, `[ForeignKey]`)
+- ? **0 public settable properties** (`public set;`). Use `private set;` only
+- ? **0 public parameterless constructors**. Provide private constructors for EF Core materialization only
+- ? All state changes via Ubiquitous Language methods (e.g., `bundle.Publish()`, `purchase.ConfirmPayment()`)
+- ? Static factory methods for aggregate creation (e.g., `BundleId.New()`)
+
+**Allowed in Domain:**
+- Sealed records (`sealed record Money { ... }`)
+- Enums (`enum LicenseType { Personal, Commercial }`)
+- Private fields with computed properties (`private BundleStatus _status; public bool IsArchived => _status == BundleStatus.Archived;`)
+- Domain exceptions (`public sealed class BundleArchivedException : DomainException { ... }`)
+
+### 1.2 Application Layer (`*.Application`) — CQRS + Encapsulation
+
+**Application assemblies must:**
+
+- ? Have **0 dependencies on `*.Infrastructure` or `*.Presentation`** (only on `*.Domain` and `BundleIt.SharedKernel`)
+- ? Treat `*.Domain` repositories as **interfaces only** (e.g., `IBundleRepository`, not concrete `SqlBundleRepository`)
+- ? Have all **Command Handlers and Query Handlers marked `internal sealed`**
+- ? Use **`.AsNoTracking()`** on read-only list queries (`GetAllAsync`)
+- ? **NOT use `.AsNoTracking()`** on queries that load aggregates for modification (`GetByIdAsync` for mutations)
+- ? Ensure child collections/navigation properties are eagerly loaded (`.Include(x => x.Items)`)
+
+**Command vs. Query Pattern:**
+```csharp
+// ? WRONG: public handler, missing mutation checks
+public class PublishBundleCommandHandler { }
+
+// ? CORRECT: internal sealed, tracks for mutations
+internal sealed class PublishBundleCommandHandler 
+{
+    public async Task Handle(PublishBundleCommand cmd)
+    {
+        var bundle = await repo.GetByIdAsync(cmd.BundleId); // Tracked
+        bundle.Publish();
+        await repo.SaveAsync(bundle);
+    }
+}
+
+// ? WRONG: handler uses tracking on read-only query
+internal sealed class GetAllBundlesQueryHandler
+{
+    public async Task<List<BundleDto>> Handle()
+    {
+        var bundles = await repo.GetAllAsync(); // Uses .AsNoTracking()
+    }
+}
+```
+
+### 1.3 Infrastructure Layer (`*.Infrastructure`) — ACL + Persistence
+
+**Infrastructure assemblies must:**
+
+- ? Have `DbContext` marked **`internal sealed`**
+- ? Have all repository implementations marked **`internal sealed`**
+- ? Have all ACL translators and gateway adapters marked **`internal`** (never `public`)
+- ? Isolate external gateway DTOs in **`Infrastructure/Acl/ExternalContracts/`** as `internal` classes
+- ? Use **Migration history table scoped to schema**: `sqlOptions.MigrationsHistoryTable("__EFMigrationsHistory", "bundles")`
+- ? Support **dual provider persistence**: InMemory (dev/test) via `options.UseInMemoryDatabase()` and SQL Server via `options.UseSqlServer()`
+
+**ACL Pattern (Anti-Corruption Layer):**
+```csharp
+// ? WRONG: External DTO leaked into IPort
+public interface IPaymentGatewayPort
+{
+    Task<StripePaymentResponseDto> CaptureAsync(StripeChargeRequestDto req);
+}
+
+// ? CORRECT: Domain types in port, ACL hidden in Infrastructure
+public interface IPaymentGatewayPort
+{
+    Task<PaymentReceipt> CapturePaymentAsync(Money amount, Guid idempotencyKey);
+}
+
+// In Infrastructure/Acl:
+internal sealed class StripePaymentAdapter : IPaymentGatewayPort
+{
+    private readonly HttpClient _client;
+
+    public async Task<PaymentReceipt> CapturePaymentAsync(Money amount, Guid idempotencyKey)
+    {
+        var request = new StripeChargeRequestDto { amount_cents = /* translate */ };
+        var response = await _client.PostAsJsonAsync(/* ... */);
+        return TranslateResponse(response); // ? Translation happens here
+    }
+}
+
+// Never allow external types to leak:
+internal sealed class PaymentGatewayTranslator
+{
+    // ? Maps Money (domain) to Stripe's (amount_cents, currency)
+    public StripeChargeRequestDto TranslateToStripe(Money amount) { ... }
+
+    // ? Maps Stripe error code to domain exception
+    public DomainException TranslateError(StripeErrorDto err) { ... }
+}
+```
+
+### 1.4 Presentation Layer (`*.Presentation`) — Thin Controllers
+
+**Controllers must:**
+
+- ? Inject only the **`IServiceInterface`**, never repositories or `DbContext`
+- ? Delegate all business logic to `*.Application` services
+- ? Catch **no domain exceptions** (let the global `IExceptionHandler` handle them)
+- ? Return structured responses aligned to `docs/contracts/openapi-*.yaml`
+
+---
+
+## 2. Database Persistence Patterns
+
+### 2.1 EF Core Configuration (`IEntityTypeConfiguration<T>`)
+
+**All entity mappings must be `internal sealed` and in `Persistence/Configurations/`:**
+
+```csharp
+internal sealed class BundleConfiguration : IEntityTypeConfiguration<Bundle>
+{
+    public void Configure(EntityTypeBuilder<Bundle> builder)
+    {
+        // ? Schema-scoped table
+        builder.ToTable("Bundles", schema: "bundles");
+
+        // ? Strongly typed ID with no auto-generation (C# creates Guid)
+        builder.Property(b => b.Id)
+            .HasConversion(id => id.Value, value => new BundleId(value))
+            .ValueGeneratedNever();
+
+        // ? Value Object flattened to multiple columns
+        builder.OwnsOne(b => b.PersonalPrice, money =>
+        {
+            money.Property(m => m.Amount).HasColumnName("PersonalPriceAmount").HasPrecision(18, 2);
+            money.Property(m => m.Currency).HasColumnName("PersonalPriceCurrency").HasMaxLength(3);
+        });
+
+        // ? Owned collection mapped to separate table
+        builder.OwnsMany(b => b.Items, item =>
+        {
+            item.ToTable("BundleItems", schema: "bundles");
+            item.WithOwner().HasForeignKey("BundleId");
+            item.HasKey("BundleId", nameof(BundleItem.ItemId));
+        });
+
+        // ? Backing field navigation with property access mode
+        builder.Navigation(b => b.Items)
+            .HasField("_items")
+            .UsePropertyAccessMode(PropertyAccessMode.Field);
+
+        // ? Computed properties ignored
+        builder.Ignore(b => b.IsArchived);
+    }
+}
+```
+
+### 2.2 Repository Pattern
+
+**All repositories must implement the domain interface from `*.Application`:**
+
+```csharp
+// *.Application (port)
+public interface IBundleRepository
+{
+    Task<Bundle?> GetByIdAsync(BundleId id, CancellationToken ct = default);
+    Task<IReadOnlyList<Bundle>> GetAllAsync(CancellationToken ct = default);
+    Task SaveAsync(Bundle bundle, CancellationToken ct = default);
+    Task DeleteAsync(Bundle bundle, CancellationToken ct = default);
+}
+
+// *.Infrastructure (adapter)
+internal sealed class SqlBundleRepository : IBundleRepository
+{
+    private readonly BundlesDbContext _db;
+
+    public async Task<Bundle?> GetByIdAsync(BundleId id, CancellationToken ct = default)
+    {
+        // ? Tracked query for mutations + includes child collections
+        return await _db.Bundles
+            .Include(b => b.Items)
+            .FirstOrDefaultAsync(b => b.Id == id, ct);
+    }
+
+    public async Task<IReadOnlyList<Bundle>> GetAllAsync(CancellationToken ct = default)
+    {
+        // ? Read-only queries use AsNoTracking()
+        return await _db.Bundles
+            .AsNoTracking()
+            .Include(b => b.Items)
+            .ToListAsync(ct);
+    }
+
+    public async Task SaveAsync(Bundle bundle, CancellationToken ct = default)
+    {
+        // ? Check if entity is Detached before adding
+        if (_db.Entry(bundle).State == EntityState.Detached)
+            await _db.Bundles.AddAsync(bundle, ct);
+        await _db.SaveChangesAsync(ct);
+    }
+
+    public async Task DeleteAsync(Bundle bundle, CancellationToken ct = default)
+    {
+        _db.Bundles.Remove(bundle);
+        await _db.SaveChangesAsync(ct);
+    }
+}
+```
+
+---
+
+## 3. Domain Modeling Rules (from Lab 2 & stateDiagram-purchase.md)
+
+### 3.1 Aggregate Roots
+
+**Aggregates are the guardians of invariants. They must:**
+
+- ? Enforce all business rules in public methods (e.g., `bundle.AddItem()` checks archival status)
+- ? Raise domain events (e.g., `PurchasePaid`, `RefundApproved`)
+- ? Have private parameterless constructors for EF Core only
+- ? Have domain-validated public constructors and factory methods
+- ? Never expose navigation properties for mutation (use `.AsReadOnly()`)
+
+### 3.2 Value Objects
+
+**All Value Objects are `sealed record` with self-validating factory methods:**
+
+| Value Object | Replaces | Self-Validation | Example |
+|---|---|---|---|
+| **`Money`** | `decimal` prices | Validates `Amount >= 0`, `Currency` in catalog, rounds to currency minor units | `Money.Of(60m, "EUR")` |
+| **`Quantity`** | `int` counts | Validates `1 <= Value <= 25`, rejects overflow sums | `Quantity.Of(5)` |
+| **`TaxId`** | `string` tax IDs | Country code + number format/checksum validation | `TaxId.Parse("PL", "12345678901")` |
+| **`PaymentDeadline`** | Date pairs | Validates 15 min–24 h duration, both UTC | `PaymentDeadline.Create(startsAt, expiresAt)` |
+| **`UsageSummary`** | `int` counts | Validates counts `>= 0`, provides `WasOpened`/`WasDownloaded` queries | `usage.RecordView()` |
+
+### 3.3 Strongly Typed Identifiers
+
+**All IDs are `readonly record struct` with no setters:**
+
+```csharp
+// ? CORRECT
+public readonly record struct BundleId(Guid Value)
+{
+    public static BundleId New() => new(Guid.NewGuid());
+}
+
+// ? WRONG: public property with setter
+public readonly record struct BundleId(Guid Value)
+{
+    public Guid Value { get; set; } // Never allow setter
+}
+```
+
+---
+
+## 4. Exception Handling (Domain ? HTTP)
+
+### 4.1 Domain Exceptions
+
+**All domain exceptions inherit from `DomainException` and have a `snake_case` `Code`:**
+
+```csharp
+// ? CORRECT
+public sealed class BundleArchivedException : DomainException
+{
+    public BundleArchivedException(Guid bundleId)
+        : base(
+            code: "bundle_archived",
+            message: $"Bundle '{bundleId}' is archived and cannot accept new items.")
+    {
+    }
+}
+
+// ? WRONG: Missing code or non-snake_case
+public sealed class BundleArchivedException : DomainException
+{
+    public BundleArchivedException(Guid bundleId) 
+        : base(message: $"Bundle is archived") { }
+}
+```
+
+### 4.2 HTTP Mapping (Global Exception Handler)
+
+| Domain Exception | HTTP Status | RFC 9457 `problem+json` |
+|---|---|---|
+| `PaymentAmountMismatchException` | `422 Unprocessable Entity` | `{ "errorCode": "payment_amount_mismatch", ... }` |
+| `PaymentDeadlineExceededException` | `422 Unprocessable Entity` | `{ "errorCode": "payment_deadline_exceeded", ... }` |
+| `BundleArchivedException` | `422 Unprocessable Entity` | `{ "errorCode": "bundle_archived", ... }` |
+| `EmptyBundleException` | `422 Unprocessable Entity` | `{ "errorCode": "empty_bundle", ... }` |
+| `KeyNotFoundException` | `404 Not Found` | `{ "type": "about:blank", "status": 404, ... }` |
+| Any unhandled exception | `500 Internal Server Error` | `{ "type": "about:blank", "status": 500, ... }` |
+
+---
+
+## 5. Verification Commands
+
+Run these commands before submitting a pull request:
+
+```bash
+# 1. Build without restore (all packages cached)
+dotnet build --no-restore
+
+# 2. Run all tests
+dotnet test --no-build
+
+# 3. Run only architecture guard tests
+dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests" --no-build
+```
+
+**Expected output:**
+```
+Test summary: total: X; failed: 0; succeeded: X; skipped: 0
+```
+
+If any tests fail, do **not** proceed with deployment.
+
+---
+
+## 6. Sources of Truth (External References)
+
+Always consult these before coding:
+
+| Document | Authority Over | Path |
+|---|---|---|
+| Ubiquitous Language & Value Objects | Glossary, Lab 2 domain models | `docs/architecture/aggregates-and-invariants.md` |
+| Purchase State Machine & Invariants | Transitions T1–T9, business rules | `docs/architecture/stateDiagram-purchase.md` |
+| Bounded Contexts & ACL Specification | Context Map, Anti-Corruption Layer | `docs/architecture/context-map.md` |
+| Architectural Fitness Functions | FF-01 through FF-07 technical predicates | `docs/architecture/fitness-functions.md` |
+| HTTP API Contract | OpenAPI 3.1 schema, response format | `docs/contracts/openapi-billing.yaml` |
+
+---
+
+## 7. Quick Checklist for Code Review
+
+Before merging code, verify:
+
+- [ ] No `public set;` on domain properties
+- [ ] No public parameterless constructors in aggregates/entities
+- [ ] All domain exceptions have `snake_case` `Code`
+- [ ] Repository queries use `.AsNoTracking()` only for read-only operations
+- [ ] ACL/external gateway classes are `internal`, not `public`
+- [ ] All `*CommandHandler` and `*QueryHandler` are `internal sealed`
+- [ ] `DbContext` is `internal sealed`
+- [ ] No cross-context project references (except `BundleIt.SharedKernel`)
+- [ ] All tests pass: `dotnet test --no-build`
+- [ ] Architecture guards pass: `dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests"`
