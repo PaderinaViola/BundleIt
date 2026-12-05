@@ -1,6 +1,47 @@
 services:
-  eshopservice.billing.presentation:
-    image: ${DOCKER_REGISTRY-}eshopservicebillingpresentation
+  eshopservice-billing-api:
+    image: ${DOCKER_REGISTRY-}eshopservice-billing-api
     build:
       context: .
       dockerfile: src/Services/Billing/EShopService.Billing.Presentation/Dockerfile
+    container_name: eshopservice-billing-api
+    ports:
+      - "5186:8080"
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__BillingDb=Server=billing-db;Database=EShopService_Billing;User Id=billing_user;Password=billing_password;TrustServerCertificate=true;
+      - Billing:UseRemoteService=false
+    depends_on:
+      - billing-db
+    networks:
+      - eshop-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  billing-db:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: eshopservice-billing-db
+    environment:
+      SA_PASSWORD: "P@ssw0rd123!"
+      ACCEPT_EULA: "Y"
+    ports:
+      - "1434:1433"
+    volumes:
+      - billing-db-data:/var/opt/mssql
+    networks:
+      - eshop-network
+    healthcheck:
+      test: ["CMD", "/opt/mssql-tools18/bin/sqlcmd", "-S", "localhost", "-U", "sa", "-P", "P@ssw0rd123!", "-Q", "SELECT 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+networks:
+  eshop-network:
+    driver: bridge
+
+volumes:
+  billing-db-data:

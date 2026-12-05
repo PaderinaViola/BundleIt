@@ -41,3 +41,30 @@ public sealed class PaymentGatewayUnavailableException : DomainException
     {
     }
 }
+
+public sealed class IdempotencyKeyConflictException : DomainException
+{
+    public IdempotencyKeyConflictException(Guid idempotencyKey)
+        : base("billing.idempotency_key_conflict",
+            $"The Idempotency-Key '{idempotencyKey}' was already used with different parameters.")
+    {
+    }
+}
+
+public sealed class MissingIdempotencyKeyException : DomainException
+{
+    public MissingIdempotencyKeyException()
+        : base("billing.missing_idempotency_key",
+            "The Idempotency-Key header is required for this operation.")
+    {
+    }
+}
+
+public sealed class InvalidIdempotencyKeyException : DomainException
+{
+    public InvalidIdempotencyKeyException()
+        : base("billing.invalid_idempotency_key",
+            "The Idempotency-Key header must be a valid UUID v4.")
+    {
+    }
+}
