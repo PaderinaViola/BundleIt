@@ -6,6 +6,16 @@ This document is the **GitHub Copilot-compatible** subset of [`AGENTS.md`](../AG
 
 ## 1. Architecture & Layering Rules
 
+### 1.0 Sources of Truth
+
+| Artifact | Authority | Path |
+|---|---|---|
+| Domain values and invariants | Value Objects, typed IDs, invariants #1–#17 | `docs/architecture/aggregates-and-invariants.md` |
+| Purchase state machine | Lifecycle transitions T1–T9 and refund rules | `docs/architecture/stateDiagram-purchase.md` |
+| Bounded contexts and ACL | Context boundaries and integration patterns | `docs/architecture/context-map.md` |
+| REST and error catalog | Resource/state design, idempotency execution, RFC 9457 mapping | `docs/architecture/rest-and-error-catalog.md` |
+| Billing API contract | OpenAPI 3.1 requests, responses, and errors | `docs/contracts/openapi-billing.yaml` |
+
 ### 1.1 Domain Layer (`*.Domain`) — Absolute Purity
 
 **Domain assemblies (`EShopService.*.Domain` and `BundleIt.SharedKernel`) must have:**
@@ -118,8 +128,16 @@ internal sealed class PaymentGatewayTranslator
 
 - ? Inject only the **`IServiceInterface`**, never repositories or `DbContext`
 - ? Delegate all business logic to `*.Application` services
-- ? Catch **no domain exceptions** (let the global `IExceptionHandler` handle them)
-- ? Return structured responses aligned to `docs/contracts/openapi-*.yaml`
+- ? Contain **zero `try-catch` blocks**; let the central ASP.NET Core `IExceptionHandler` map validation, domain, idempotency, and infrastructure failures
+- ? Return RFC 9457 `application/problem+json` errors with stable `errorCode` and preserved W3C `traceId`
+- ? Return structured responses aligned to `docs/contracts/openapi-*.yaml` and `docs/architecture/rest-and-error-catalog.md`
+
+### 1.5 REST, Idempotency & Error Handling
+
+- Use versioned `/api/v1/` paths and noun-based intention sub-resources for state changes; never use an anemic `PUT` to replace a whole aggregate.
+- Require a UUID `Idempotency-Key` on every mutating `POST`. Derive or obtain it from the business intent before entering Polly retries, reuse the same key and payload across retries, and never call `Guid.NewGuid()` inside a Polly Retry delegate or retried HTTP method.
+- Document `Idempotent-Replayed` on replayable `200`/`201` responses. A concurrent in-flight request returns `409` with `Retry-After`; a payload mismatch returns `422`; transient provider outages return `503` and may be retried only with the identical key and payload.
+- Map all exceptions centrally through `IExceptionHandler` to `application/problem+json`; controllers must not catch errors or construct ad-hoc problem responses. Follow the REST/error catalog and OpenAPI contract.
 
 ---
 
@@ -338,6 +356,7 @@ Always consult these before coding:
 | Ubiquitous Language & Value Objects | Glossary, Lab 2 domain models | `docs/architecture/aggregates-and-invariants.md` |
 | Purchase State Machine & Invariants | Transitions T1–T9, business rules | `docs/architecture/stateDiagram-purchase.md` |
 | Bounded Contexts & ACL Specification | Context Map, Anti-Corruption Layer | `docs/architecture/context-map.md` |
+| REST Resource & Error Catalog | REST transitions, idempotency, RFC 9457 mappings | `docs/architecture/rest-and-error-catalog.md` |
 | Architectural Fitness Functions | FF-01 through FF-07 technical predicates | `docs/architecture/fitness-functions.md` |
 | HTTP API Contract | OpenAPI 3.1 schema, response format | `docs/contracts/openapi-billing.yaml` |
 

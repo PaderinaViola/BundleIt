@@ -89,7 +89,10 @@ paths:
                         currency: "EUR"
       responses:
         '200':
-          description: Payment processed (authorized/captured or declined by gateway)
+          description: Payment processed (authorized/captured or declined by gateway); identical retries replay the saved response
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -149,8 +152,6 @@ paths:
           $ref: '#/components/responses/BadRequestProblem'
         '404':
           $ref: '#/components/responses/NotFoundProblem'
-        '409':
-          $ref: '#/components/responses/ConflictProblem'
         '422':
           $ref: '#/components/responses/UnprocessableDomainProblem'
         '503':
@@ -186,7 +187,10 @@ paths:
                   reason: "Buyer requested refund within 14-day window; UsageSummary confirms 0 views."
       responses:
         '200':
-          description: Refund confirmed by external payment gateway
+          description: Refund confirmed by external payment gateway; identical successful retries replay the saved response
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -242,7 +246,17 @@ paths:
                     currency: "EUR"
       responses:
         '201':
-          description: Payout disbursement accepted and scheduled
+          description: Payout disbursement accepted and scheduled; identical retries replay the saved response
+          headers:
+            Location:
+              description: URI of the created payout resource
+              required: true
+              schema:
+                type: string
+                format: uri-reference
+              example: /api/v1/payouts/22222222-3333-4444-8555-666666666666
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
@@ -288,10 +302,11 @@ components:
       in: header
       required: true
       description: >
-        Client-generated UUID v4 guaranteeing idempotent execution across retries
-        (IETF draft-ietf-httpapi-idempotency-key-header). Reusing the same key with
-        an identical payload replays the cached response; reusing it with a different
-        payload returns HTTP 409 / 422.
+        Client-generated UUID v4 derived from the business intent and persisted before
+        Polly retries. Reusing the same key with
+        an identical payload replays the cached response with Idempotent-Replayed: true;
+        a concurrent request while the original is InProgress returns HTTP 409 and
+        Retry-After; reusing the key with a different payload returns HTTP 422.
       schema:
         type: string
         format: uuid
@@ -328,7 +343,7 @@ components:
 
     Quantity:
       type: integer
-      description: DDD Quantity Value Object (Lab 2 Invariant: 1..25 items per cart/line)
+      description: "DDD Quantity Value Object (Lab 2 Invariant: 1..25 items per cart/line)"
       minimum: 1
       maximum: 25
 
@@ -547,12 +562,12 @@ components:
     ProblemDetails:
       type: object
       description: IETF RFC 9457 Problem Details for HTTP APIs with domain extensions
-      required: [type, title, status, detail, errorCode]
+      required: [type, title, status, detail, instance, errorCode, traceId]
       properties:
         type:
           type: string
           format: uri
-          example: "https://bundleit.io/errors/billing.payment_amount_mismatch"
+          example: "https://bundleit.local/errors/billing.payment_amount_mismatch"
         title:
           type: string
           example: "Domain rule violation"
@@ -570,31 +585,83 @@ components:
           description: Stable machine-readable DomainException.Code
           example: "billing.payment_amount_mismatch"
         traceId:
-          type: [string, 'null']
+          type: string
           description: W3C distributed trace identifier
+          pattern: '^[0-9a-f]{32}$'
           example: "4bf92f3577b34da6a3ce929d0e0e4736"
+        errors:
+          type: array
+          description: Field-level validation failures; present for 400 contract errors
+          items:
+            type: object
+            required: [pointer, code, detail]
+            properties:
+              pointer:
+                type: string
+              code:
+                type: string
+              detail:
+                type: string
+
+  headers:
+    IdempotentReplayed:
+      description: True when this response replays the saved result for an identical Idempotency-Key and request payload; false on first execution
+      schema:
+        type: boolean
+      example: true
+    RetryAfter:
+      description: Required delay in seconds before retrying an in-flight idempotent request; use the identical Idempotency-Key and payload
+      required: true
+      schema:
+        type: integer
+        const: 2
+      example: 2
 
   responses:
     BadRequestProblem:
-      description: Malformed JSON, missing Idempotency-Key header, or Value Object format constraint violation
+      description: Invalid request/schema contract or missing/malformed required Idempotency-Key header (not retriable)
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
           examples:
-            invalidCurrency:
-              summary: Unsupported currency rejected by Money Value Object
+            contractViolation:
+              summary: Request body violates OpenAPI schema validation
               value:
-                type: "https://bundleit.io/errors/shared.invalid_currency"
-                title: "Invalid request parameter"
+                type: "https://bundleit.local/errors/validation.contract_violation"
+                title: "Request validation failed"
                 status: 400
-                detail: "Currency 'BTC' is not supported by CurrencyCatalog."
+                detail: "The request body does not conform to the AuthorizePaymentRequest schema."
                 instance: "/api/v1/payments/authorizations"
-                errorCode: "shared.invalid_currency"
+                errorCode: "validation.contract_violation"
+                traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
+                errors:
+                  - pointer: "/totalAmount/currency"
+                    code: "enum"
+                    detail: "Currency must be one of PLN, EUR, USD, GBP, CHF, JPY."
+            idempotencyKeyRequired:
+              summary: Required Idempotency-Key header is missing
+              value:
+                type: "https://bundleit.local/errors/idempotency.key_required"
+                title: "Idempotency key required"
+                status: 400
+                detail: "The Idempotency-Key header is required for this operation."
+                instance: "/api/v1/payments/authorizations"
+                errorCode: "idempotency.key_required"
+                traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
+            idempotencyKeyInvalid:
+              summary: Idempotency-Key is not a valid UUID
+              value:
+                type: "https://bundleit.local/errors/idempotency.key_invalid"
+                title: "Invalid idempotency key"
+                status: 400
+                detail: "The Idempotency-Key header must contain a UUID."
+                instance: "/api/v1/payments/authorizations"
+                errorCode: "idempotency.key_invalid"
                 traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
 
     NotFoundProblem:
-      description: Requested Payment, Purchase, Artist, or Payout aggregate does not exist
+      description: Requested Payment, Purchase, Artist, or Payout aggregate does not exist (not retriable)
       content:
         application/problem+json:
           schema:
@@ -603,7 +670,7 @@ components:
             paymentNotFound:
               summary: Payment aggregate not found
               value:
-                type: "https://bundleit.io/errors/billing.payment_not_found"
+                type: "https://bundleit.local/errors/billing.payment_not_found"
                 title: "Resource not found"
                 status: 404
                 detail: "Payment with id '99999999-aaaa-4bbb-8ccc-dddddddddddd' was not found."
@@ -612,25 +679,28 @@ components:
                 traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
 
     ConflictProblem:
-      description: Aggregate state conflict or Idempotency-Key reused with a different request payload
+      description: A concurrent request with the same Idempotency-Key is still InProgress; retry after the required delay
+      headers:
+        Retry-After:
+          $ref: '#/components/headers/RetryAfter'
       content:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
           examples:
-            idempotencyKeyConflict:
-              summary: Idempotency-Key reused with modified payload hash
+            idempotencyRequestInProgress:
+              summary: Concurrent request with this idempotency key is still running
               value:
-                type: "https://bundleit.io/errors/billing.idempotency_key_conflict"
-                title: "Idempotency key conflict"
+                type: "https://bundleit.local/errors/idempotency.request_in_progress"
+                title: "Idempotent request in progress"
                 status: 409
-                detail: "Idempotency-Key '3fa85f64-5717-4562-b3fc-2c963f66afa6' was already used with a different request body."
+                detail: "A request with this Idempotency-Key and path is still being processed. Retry after 2 seconds with the same key and payload."
                 instance: "/api/v1/payments/authorizations"
-                errorCode: "billing.idempotency_key_conflict"
+                errorCode: "idempotency.request_in_progress"
                 traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
 
     UnprocessableDomainProblem:
-      description: Business invariant violated (DomainException -> HTTP 422 Unprocessable Content)
+      description: Business invariant violated or Idempotency-Key reused with a different request payload (HTTP 422 Unprocessable Content)
       content:
         application/problem+json:
           schema:
@@ -639,12 +709,22 @@ components:
             insufficientPayoutBalance:
               summary: Lab 2 Invariant #17 violated on payout request
               value:
-                type: "https://bundleit.io/errors/billing.insufficient_payout_balance"
+                type: "https://bundleit.local/errors/billing.insufficient_payout_balance"
                 title: "Domain rule violation"
                 status: 422
                 detail: "Requested payout 450.00 EUR exceeds artist's available balance of 310.00 EUR."
                 instance: "/api/v1/payouts/disbursements"
                 errorCode: "billing.insufficient_payout_balance"
+                traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
+            idempotencyPayloadMismatch:
+              summary: Idempotency-Key reused with a different request payload
+              value:
+                type: "https://bundleit.local/errors/idempotency.payload_mismatch"
+                title: "Idempotency payload mismatch"
+                status: 422
+                detail: "This Idempotency-Key and request path were already used with a different request body. Use the original payload or a new key for a new business intent."
+                instance: "/api/v1/payments/authorizations"
+                errorCode: "idempotency.payload_mismatch"
                 traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
 
     ServiceUnavailableProblem:
@@ -663,10 +743,10 @@ components:
             gatewayUnavailable:
               summary: External payment provider circuit breaker open
               value:
-                type: "https://bundleit.io/errors/billing.payment_gateway_unavailable"
+                type: "https://bundleit.local/errors/billing.gateway_unavailable"
                 title: "External payment provider unavailable"
                 status: 503
                 detail: "Payment Gateway failed health threshold; circuit breaker is open for 15 seconds."
                 instance: "/api/v1/payments/authorizations"
-                errorCode: "billing.payment_gateway_unavailable"
+                errorCode: "billing.gateway_unavailable"
                 traceId: "4bf92f3577b34da6a3ce929d0e0e4736"
