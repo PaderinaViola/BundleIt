@@ -14,8 +14,11 @@ This file is the root architectural constitution for AI coding agents and develo
 | **Architectural Fitness Functions** | `docs/architecture/fitness-functions.md` | Static guards (`FF-01`..`FF-05`), dynamic/contract SLO guards (`FF-06`..`FF-07`), boundary placement diagram, API versioning policy, and `CleanArchitectureGuardTests` predicates. |
 | **Decomposition Roadmap** | `docs/architecture/decomposition-roadmap.md` | Disintegrators vs. Integrators, module extraction order (Stages 0–3), Data Surgery (`Database-per-Service`), and the Strangler Fig migration plan for `Billing / Payouts`. |
 | **ADR-003 & NFR Scenarios** | `docs/architecture/adr-003-decomposition-and-communication.md` | Cross-context HTTP/event rules, Polly v8 resilience parameter contract, and NFR quality attribute scenarios. |
+| **Resilience Policy Calibration** | `docs/architecture/resilience-policies.md` | Canonical calibrated Polly v8 / `Microsoft.Extensions.Http.Resilience` layer order, parameter values, retry handling, and Billing call diagrams. |
 | **Billing OpenAPI 3.1 Contract** | `docs/contracts/openapi-billing.yaml` | Contract-First HTTP schema, required `Idempotency-Key` headers, JSON Schema Value Object bounds, request/response `examples`, and RFC 9457 `ProblemDetails` error responses. |
 | **REST & Error Catalog** | `docs/architecture/rest-and-error-catalog.md` | REST resource/state transitions, cursor pagination, server-side idempotency execution, and RFC 9457 status/error/retry mappings. |
+
+Any Polly v8 or `Microsoft.Extensions.Http.Resilience` pipeline implementation **MUST** use the calibrated layer order and numeric parameters in `docs/architecture/resilience-policies.md`: `Fallback` -> `TotalRequestTimeout` -> `Retry` -> `Circuit Breaker + Bulkhead` -> `AttemptTimeout`; `AttemptTimeout = 3.0 s`, `MaxRetryAttempts = 3` with exponential `BaseDelay = 1.0 s` and jitter, `TotalRequestTimeout = 22.0 s`, circuit breaker `FailureRatio = 0.60` / `SamplingDuration = 30 s` / `MinimumThroughput = 10` / `BreakDuration = 12 s`, and bulkhead `PermitLimit = 50` / `QueueLimit = 25`.
 
 ---
 

@@ -14,6 +14,7 @@ This document is the **GitHub Copilot-compatible** subset of [`AGENTS.md`](../AG
 | Purchase state machine | Lifecycle transitions T1–T9 and refund rules | `docs/architecture/stateDiagram-purchase.md` |
 | Bounded contexts and ACL | Context boundaries and integration patterns | `docs/architecture/context-map.md` |
 | REST and error catalog | Resource/state design, idempotency execution, RFC 9457 mapping | `docs/architecture/rest-and-error-catalog.md` |
+| Resilience policy calibration | Any Polly v8 / `Microsoft.Extensions.Http.Resilience` pipeline implementation MUST use the calibrated layer order and numeric parameters in this specification. | `docs/architecture/resilience-policies.md` |
 | Billing API contract | OpenAPI 3.1 requests, responses, and errors | `docs/contracts/openapi-billing.yaml` |
 
 ### 1.1 Domain Layer (`*.Domain`) — Absolute Purity
