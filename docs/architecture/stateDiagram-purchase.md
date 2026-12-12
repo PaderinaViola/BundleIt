@@ -17,10 +17,11 @@ How a purchase begins: the buyer fills a **Cart** (up to 25 items in total) and 
 | `RefundRequested` | Buyer asked for a refund inside the refund window. Waiting for the decision. |
 | `Refunded` | Money returned and view access removed. Terminal state. |
 | `Cancelled` | Unpaid purchase cancelled or expired. Terminal state. |
+| `Completed` | Refund is closed (rejected or window elapsed); access remains. Terminal state. |
 
 Forbidden operations shown in the diagram: `GrantAccess` / `Download` in `Pending`, direct `Cancel` in `AccessGranted`, a second `RequestRefund` in `RefundRequested`, and `ConfirmPayment` in `Cancelled` / `Refunded`.
 
-Instead of boolean flags (`IsPaid`, `IsRefunded`, `IsCancelled`...), the aggregate has one `PurchaseStatus` enum. At any moment the purchase is in exactly one of the six legal states.
+Instead of boolean flags (`IsPaid`, `IsRefunded`, `IsCancelled`...), the aggregate has one `PurchaseStatus` enum. At any moment the purchase is in exactly one of the seven legal states.
 The refund decision from the BPMN, drawn as a flowchart:
 
 ![Refund decision flowchart](./refund-decision-purchase.png)

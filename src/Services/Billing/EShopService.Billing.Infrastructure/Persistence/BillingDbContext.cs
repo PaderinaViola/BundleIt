@@ -3,7 +3,7 @@ using EShopService.Billing.Infrastructure.Persistence.Entities;
 
 namespace EShopService.Billing.Infrastructure.Persistence;
 
-public sealed class BillingDbContext : DbContext
+internal sealed class BillingDbContext : DbContext
 {
     public DbSet<IdempotentRequest> IdempotentRequests => Set<IdempotentRequest>();
     public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();

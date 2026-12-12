@@ -1,49 +1,59 @@
 @host = http://localhost:5284
-@activeBundleId = 0101da91-b8cd-47fe-88a3-faaff2a72ce2
-@archivedBundleId = 7e15c8db-ffe6-4004-bd5d-0e1ebffa7592
+@activeBundleId = ddc58df5-b9a8-40f2-8a99-7275ef7c6150
+@archivedBundleId = 5789951f-7db7-45e2-bf08-361c360c15e1
+@createdBundleId = ddc58df5-b9a8-40f2-8a99-7275ef7c6150
 
 ### 1. Get all seeded bundles (200 OK)
-GET {{host}}/api/bundles
+GET {{host}}/api/v1/bundles
+Accept: application/json
 
 ### 2. Create a new bundle (201 Created)
-POST {{host}}/api/bundles
+POST {{host}}/api/v1/bundles
 Content-Type: application/json
 
 {
   "primaryArtistId": "11111111-1111-1111-1111-111111111111",
   "title": "Watercolor Essentials",
-  "packLicenseType": "Commercial",
+  "packLicenseType": "Personal",
   "personalPrice": 20.00,
   "currency": "EUR",
-  "commercialPrice": 45.00
+  "commercialPrice": null,
+  "description": "Personal-use watercolor tools and textures"
 }
 
-### 3. Add a Commercial Item to Active Bundle (200 OK)
-POST {{host}}/api/bundles/{{activeBundleId}}/items
+### 3. Read the newly created bundle by ID (200 OK)
+GET {{host}}/api/v1/bundles/{{createdBundleId}}
+Accept: application/json
+
+### 4. Add a Commercial Item to Active Bundle (200 OK)
+POST {{host}}/api/v1/bundles/{{activeBundleId}}/items
 Content-Type: application/json
 
 {
-  "itemId": "22222222-2222-2222-2222-222222222222",
+  "itemId": "88888888-8888-8888-8888-888888888888",
   "name": "Environment Sketch 01",
   "licenseType": "Commercial"
 }
 
-### 4. Add a Personal Item to Commercial Bundle (422 Unprocessable Entity)
-POST {{host}}/api/bundles/{{activeBundleId}}/items
-Content-Type: application/json
-
-{
-  "itemId": "33333333-3333-3333-3333-333333333333",
-  "name": "Personal Sketch",
-  "licenseType": "Personal"
-}
-
-### 5. Add Item to Archived Bundle (422 Unprocessable Entity)
-POST {{host}}/api/bundles/{{archivedBundleId}}/items
+### 5. Add a Personal Item to Commercial Bundle (422 Unprocessable Entity)
+POST {{host}}/api/v1/bundles/{{activeBundleId}}/items
 Content-Type: application/json
 
 {
   "itemId": "55555555-5555-5555-5555-555555555555",
+  "name": "Personal Sketch",
+  "licenseType": "Personal"
+}
+
+### 6. Add Item to Archived Bundle (422 Unprocessable Entity)
+POST {{host}}/api/v1/bundles/{{archivedBundleId}}/items
+Content-Type: application/json
+
+{
+  "itemId": "66666666-6666-6666-6666-666666666666",
   "name": "Blocked Sketch",
   "licenseType": "Personal"
 }
+
+### 7. Delete the newly created bundle (204 No Content / 200 OK)
+DELETE {{host}}/api/v1/bundles/{{createdBundleId}}

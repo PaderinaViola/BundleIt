@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using System.Text;
 using EShopService.Billing.Domain.Exceptions;
 using EShopService.Billing.Domain.ValueObjects;
 using EShopService.Billing.Infrastructure.Acl.ExternalContracts;
@@ -19,11 +20,15 @@ internal sealed class PaymentGatewayTranslator
             ["JPY"] = 0
         };
 
-    public GatewayChargeRequestDto ToGatewayChargeRequest(PurchaseId purchaseId, Money amount, Guid idempotencyKey)
+    public GatewayChargeRequest_DTO ToGatewayChargeRequest(
+        PurchaseId purchaseId,
+        Money amount,
+        Guid idempotencyKey)
     {
         ArgumentNullException.ThrowIfNull(amount);
         var currency = NormalizeCurrency(amount.Currency);
-        return new GatewayChargeRequestDto
+
+        return new GatewayChargeRequest_DTO
         {
             amount = ToMinorUnits(amount.Amount, currency),
             currency = currency.ToLowerInvariant(),
@@ -35,11 +40,15 @@ internal sealed class PaymentGatewayTranslator
         };
     }
 
-    public GatewayRefundRequestDto ToGatewayRefundRequest(PaymentId paymentId, Money amount, Guid idempotencyKey)
+    public GatewayRefundRequest_DTO ToGatewayRefundRequest(
+        PaymentId paymentId,
+        Money amount,
+        Guid idempotencyKey)
     {
         ArgumentNullException.ThrowIfNull(amount);
         var currency = NormalizeCurrency(amount.Currency);
-        return new GatewayRefundRequestDto
+
+        return new GatewayRefundRequest_DTO
         {
             amount = ToMinorUnits(amount.Amount, currency),
             currency = currency.ToLowerInvariant(),
@@ -48,7 +57,7 @@ internal sealed class PaymentGatewayTranslator
         };
     }
 
-    public PaymentReceipt ToDomainReceipt(GatewayChargeResponseDto response)
+    public PaymentReceipt ToDomainReceipt(GatewayChargeResponse_DTO response)
     {
         ArgumentNullException.ThrowIfNull(response);
         if (string.IsNullOrWhiteSpace(response.id))
@@ -66,10 +75,12 @@ internal sealed class PaymentGatewayTranslator
             CreatePaymentId(response.id),
             new PurchaseId(purchaseGuid),
             Money.Of(FromMinorUnits(response.amount_received, currency), currency),
-            response.processed_at == default ? DateTimeOffset.UtcNow : response.processed_at);
+            response.processed_at);
     }
 
-    public RefundReceipt ToDomainRefundReceipt(GatewayRefundResponseDto response, PaymentId originalPaymentId)
+    public RefundReceipt ToDomainRefundReceipt(
+        GatewayRefundResponse_DTO response,
+        PaymentId originalPaymentId)
     {
         ArgumentNullException.ThrowIfNull(response);
         if (string.IsNullOrWhiteSpace(response.id))
@@ -82,10 +93,13 @@ internal sealed class PaymentGatewayTranslator
             CreateRefundId(response.id),
             originalPaymentId,
             Money.Of(FromMinorUnits(response.amount, currency), currency),
-            response.processed_at == default ? DateTimeOffset.UtcNow : response.processed_at);
+            response.processed_at);
     }
 
-    public DomainException ToDomainException(GatewayErrorResponseDto error, PurchaseId purchaseId, Money expectedAmount)
+    public DomainException ToDomainException(
+        GatewayError_DTO error,
+        PurchaseId purchaseId,
+        Money expectedAmount)
     {
         ArgumentNullException.ThrowIfNull(error);
         ArgumentNullException.ThrowIfNull(expectedAmount);
@@ -100,10 +114,9 @@ internal sealed class PaymentGatewayTranslator
     }
 
     private static PaymentAmountMismatchException CreateAmountMismatchException(
-        GatewayErrorResponseDto error,
+        GatewayError_DTO error,
         Money expectedAmount)
     {
-        // If the error response contains the actual amount that was received, use it
         if (error.amount_received.HasValue && !string.IsNullOrWhiteSpace(error.currency))
         {
             var currency = NormalizeCurrency(error.currency);
@@ -111,7 +124,6 @@ internal sealed class PaymentGatewayTranslator
             return new PaymentAmountMismatchException(expectedAmount, actualAmount);
         }
 
-        // Otherwise, we can only report the expected amount
         return new PaymentAmountMismatchException(expectedAmount, expectedAmount);
     }
 
@@ -125,24 +137,31 @@ internal sealed class PaymentGatewayTranslator
 
     private static long ToMinorUnits(decimal amount, string currency)
     {
-        var scale = MinorUnits[currency];
-        var factor = scale == 0 ? 1m : decimal.Parse($"1{new string('0', scale)}", NumberStyles.Integer, CultureInfo.InvariantCulture);
-        var invariantAmount = decimal.Parse(amount.ToString(CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-        return checked((long)decimal.Round(invariantAmount * factor, 0, MidpointRounding.ToEven));
+        var invariantAmount = decimal.Parse(
+            amount.ToString(CultureInfo.InvariantCulture),
+            CultureInfo.InvariantCulture);
+        var scaledAmount = invariantAmount * GetScaleFactor(currency);
+        return checked((long)decimal.Round(scaledAmount, 0, MidpointRounding.ToEven));
     }
 
     private static decimal FromMinorUnits(long amount, string currency) =>
-        amount / (decimal)Math.Pow(10, MinorUnits[currency]);
+        amount / GetScaleFactor(currency);
+
+    private static decimal GetScaleFactor(string currency) =>
+        MinorUnits[currency] == 0 ? 1m : decimal.Parse(
+            $"1{new string('0', MinorUnits[currency])}",
+            NumberStyles.None,
+            CultureInfo.InvariantCulture);
 
     private static PaymentId CreatePaymentId(string gatewayId)
     {
-        var hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(gatewayId));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(gatewayId));
         return new PaymentId(new Guid(hash[..16]));
     }
 
     private static RefundId CreateRefundId(string gatewayId)
     {
-        var hash = SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(gatewayId));
+        var hash = SHA256.HashData(Encoding.UTF8.GetBytes(gatewayId));
         return new RefundId(new Guid(hash[..16]));
     }
 }

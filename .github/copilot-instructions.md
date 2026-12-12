@@ -2,6 +2,8 @@
 
 This document is the **GitHub Copilot-compatible** subset of [`AGENTS.md`](../AGENTS.md) in the root of the repository. Use these rules when working with AI code generation in this project.
 
+The `docs/architecture/*.md` specifications are the Single Source of Truth for domain models, state transitions, context boundaries, architecture, integration, and operational policies. Consult the relevant specification before changing code; update it first when a requirement changes.
+
 ---
 
 ## 1. Architecture & Layering Rules
@@ -14,7 +16,10 @@ This document is the **GitHub Copilot-compatible** subset of [`AGENTS.md`](../AG
 | Purchase state machine | Lifecycle transitions T1–T9 and refund rules | `docs/architecture/stateDiagram-purchase.md` |
 | Bounded contexts and ACL | Context boundaries and integration patterns | `docs/architecture/context-map.md` |
 | REST and error catalog | Resource/state design, idempotency execution, RFC 9457 mapping | `docs/architecture/rest-and-error-catalog.md` |
-| Resilience policy calibration | Any Polly v8 / `Microsoft.Extensions.Http.Resilience` pipeline implementation MUST use the calibrated layer order and numeric parameters in this specification. | `docs/architecture/resilience-policies.md` |
+| Resilience policy calibration | Any Polly v8 / `Microsoft.Extensions.Http.Resilience` pipeline implementation **MUST** use this specification's calibrated layer order and numeric parameters. | `docs/architecture/resilience-policies.md` |
+| Architectural fitness functions | Static and runtime guard predicates, API versioning, and quality thresholds | `docs/architecture/fitness-functions.md` |
+| Decomposition roadmap | Context extraction sequence, database-per-service, and Strangler Fig plan | `docs/architecture/decomposition-roadmap.md` |
+| ADR-003 and NFR scenarios | Cross-context communication and resilience requirements | `docs/architecture/adr-003-decomposition-and-communication.md` |
 | Billing API contract | OpenAPI 3.1 requests, responses, and errors | `docs/contracts/openapi-billing.yaml` |
 
 ### 1.1 Domain Layer (`*.Domain`) — Absolute Purity
@@ -80,8 +85,8 @@ internal sealed class GetAllBundlesQueryHandler
 
 - ? Have `DbContext` marked **`internal sealed`**
 - ? Have all repository implementations marked **`internal sealed`**
-- ? Have all ACL translators and gateway adapters marked **`internal`** (never `public`)
-- ? Isolate external gateway DTOs in **`Infrastructure/Acl/ExternalContracts/`** as `internal` classes
+- ? Have all ACL translators and gateway adapters marked **`internal sealed`** (never `public`)
+- ? Isolate external gateway DTOs in **`Infrastructure/Acl/ExternalContracts/`** as `internal sealed` classes
 - ? Use **Migration history table scoped to schema**: `sqlOptions.MigrationsHistoryTable("__EFMigrationsHistory", "bundles")`
 - ? Support **dual provider persistence**: InMemory (dev/test) via `options.UseInMemoryDatabase()` and SQL Server via `options.UseSqlServer()`
 
@@ -132,6 +137,10 @@ internal sealed class PaymentGatewayTranslator
 - ? Contain **zero `try-catch` blocks**; let the central ASP.NET Core `IExceptionHandler` map validation, domain, idempotency, and infrastructure failures
 - ? Return RFC 9457 `application/problem+json` errors with stable `errorCode` and preserved W3C `traceId`
 - ? Return structured responses aligned to `docs/contracts/openapi-*.yaml` and `docs/architecture/rest-and-error-catalog.md`
+
+### 1.4.1 Domain and translator testing
+
+Use xUnit tests in **Arrange–Act–Assert (AAA)** form. Test domain invariants and translator mappings with real domain/value objects, without mocks for domain or translator logic. Mock only external boundaries when an application/infrastructure test requires isolation.
 
 ### 1.5 REST, Idempotency & Error Handling
 
@@ -326,6 +335,8 @@ public sealed class BundleArchivedException : DomainException
 
 ## 5. Verification Commands
 
+Follow **Plan -> Red -> Green**: plan against the specifications, write a failing AAA xUnit test, implement the smallest change that passes, then refactor and verify.
+
 Run these commands before submitting a pull request:
 
 ```bash
@@ -336,7 +347,7 @@ dotnet build --no-restore
 dotnet test --no-build
 
 # 3. Run only architecture guard tests
-dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests" --no-build
+dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests"
 ```
 
 **Expected output:**

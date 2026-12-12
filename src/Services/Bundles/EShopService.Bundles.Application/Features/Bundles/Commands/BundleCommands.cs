@@ -2,6 +2,7 @@ using EShopService.Bundles.Application.Abstractions.Messaging;
 using EShopService.Bundles.Application.DTOs;
 using EShopService.Bundles.Application.Repositories;
 using EShopService.Bundles.Domain.Aggregates;
+using EShopService.Bundles.Domain.Exceptions;
 using EShopService.Bundles.Domain.ValueObjects;
 
 namespace EShopService.Bundles.Application.Features.Bundles.Commands;
@@ -13,27 +14,40 @@ public sealed record CreateBundleCommand(
     decimal PersonalPrice,
     string Currency,
     decimal? CommercialPrice = null,
-    string Description = "Digital asset bundle") : ICommand<BundleDto>;
+    string Description = "Digital asset bundle") : ICommand<Guid>;
 
-internal sealed class CreateBundleCommandHandler : ICommandHandler<CreateBundleCommand, BundleDto>
+internal sealed class CreateBundleCommandHandler : ICommandHandler<CreateBundleCommand, Guid>
 {
     private readonly IBundleRepository _repository;
 
     public CreateBundleCommandHandler(IBundleRepository repository) => _repository = repository;
 
-    public async Task<BundleDto> Handle(CreateBundleCommand command, CancellationToken cancellationToken = default)
+    public async Task<Guid> Handle(CreateBundleCommand command, CancellationToken cancellationToken = default)
     {
-        var bundle = new Bundle(
-            new ArtistId(command.PrimaryArtistId),
-            command.Title,
-            Enum.Parse<LicenseType>(command.PackLicenseType, true),
-            Money.Of(command.PersonalPrice, command.Currency),
-            command.CommercialPrice is null ? null : Money.Of(command.CommercialPrice.Value, command.Currency),
-            command.Description);
+        if (!Enum.TryParse<LicenseType>(command.PackLicenseType, ignoreCase: true, out var licenseType) ||
+            !Enum.IsDefined(licenseType))
+        {
+            throw new InvalidBundleLicenseTypeException(command.PackLicenseType);
+        }
+
+        var artistId = new ArtistId(command.PrimaryArtistId);
+        var personalPrice = Money.Of(command.PersonalPrice, command.Currency);
+        var commercialPrice = command.CommercialPrice is null
+            ? null
+            : Money.Of(command.CommercialPrice.Value, command.Currency);
+
+        var bundle = licenseType switch
+        {
+            LicenseType.Personal => Bundle.CreatePersonal(
+                artistId, command.Title, personalPrice, command.Description),
+            LicenseType.Commercial => Bundle.CreateCommercial(
+                artistId, command.Title, personalPrice, commercialPrice, command.Description),
+            _ => throw new InvalidBundleLicenseTypeException(command.PackLicenseType)
+        };
 
         await _repository.AddAsync(bundle, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
-        return BundleDtoMapper.Map(bundle);
+        return bundle.Id.Value;
     }
 }
 

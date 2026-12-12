@@ -1,6 +1,6 @@
 namespace EShopService.Billing.Infrastructure.Acl.ExternalContracts;
 
-internal sealed class GatewayChargeRequestDto
+internal sealed class GatewayChargeRequest_DTO
 {
     public long amount { get; init; }
     public string currency { get; init; } = string.Empty;
@@ -9,7 +9,7 @@ internal sealed class GatewayChargeRequestDto
     public string idempotency_key { get; init; } = string.Empty;
 }
 
-internal sealed class GatewayRefundResponseDto
+internal sealed class GatewayRefundResponse_DTO
 {
     public string id { get; init; } = string.Empty;
     public long amount { get; init; }
@@ -17,7 +17,7 @@ internal sealed class GatewayRefundResponseDto
     public DateTimeOffset processed_at { get; init; }
 }
 
-internal sealed class GatewayRefundRequestDto
+internal sealed class GatewayRefundRequest_DTO
 {
     public long amount { get; init; }
     public string currency { get; init; } = string.Empty;
@@ -25,7 +25,7 @@ internal sealed class GatewayRefundRequestDto
     public string idempotency_key { get; init; } = string.Empty;
 }
 
-internal sealed class GatewayChargeResponseDto
+internal sealed class GatewayChargeResponse_DTO
 {
     public string id { get; init; } = string.Empty;
     public string status { get; init; } = string.Empty;
@@ -36,7 +36,7 @@ internal sealed class GatewayChargeResponseDto
     public DateTimeOffset processed_at { get; init; }
 }
 
-internal sealed class GatewayErrorResponseDto
+internal sealed class GatewayError_DTO
 {
     public string code { get; init; } = string.Empty;
     public string? decline_code { get; init; }

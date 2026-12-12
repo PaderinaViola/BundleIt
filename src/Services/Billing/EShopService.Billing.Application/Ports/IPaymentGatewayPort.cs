@@ -1,7 +1,5 @@
 using EShopService.Billing.Domain.ValueObjects;
 
-using EShopService.Billing.Domain.ValueObjects;
-
 namespace EShopService.Billing.Application.Ports;
 
 public interface IPaymentGatewayPort

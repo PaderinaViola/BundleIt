@@ -27,6 +27,7 @@
     <ProjectReference Include="..\..\src\Services\Billing\EShopService.Billing.Application\EShopService.Billing.Application.csproj" />
     <ProjectReference Include="..\..\src\Services\Licensing\EShopService.Licensing.Domain\EShopService.Licensing.Domain.csproj" />
     <ProjectReference Include="..\..\src\Services\Licensing\EShopService.Licensing.Application\EShopService.Licensing.Application.csproj" />
+	<ProjectReference Include="..\..\src\Services\Billing\EShopService.Billing.Infrastructure\EShopService.Billing.Infrastructure.csproj" />
   </ItemGroup>
 
 </Project>

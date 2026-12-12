@@ -146,23 +146,26 @@ sequenceDiagram
     Port->>ACL: CapturePaymentAsync(...)
     activate ACL
     ACL->>Trans: ToGatewayChargeRequest(purchaseId, amount, idempotencyKey)
-    Trans-->>ACL: GatewayChargeRequestDto(amountMinor: 8000, currency: "eur", metadata: {purchase_id})
+    Trans-->>ACL: GatewayChargeRequest_DTO(amount: 8000, currency: "eur", metadata: {purchase_id})
     ACL->>Adapt: PostChargeAsync(requestDto, ct)
     activate Adapt
     Adapt->>Ext: POST /v1/payment_intents (Idempotency-Key)
 
     alt Happy Path: HTTP 200 OK ("succeeded")
         Ext-->>Adapt: 200 OK { id: "pi_3Qx9...", status: "succeeded", amount_received: 8000, currency: "eur" }
-        Adapt-->>ACL: GatewayChargeResponseDto
+        Adapt-->>ACL: GatewayChargeResponse_DTO
         ACL->>Trans: ToDomainReceipt(responseDto)
         Trans-->>ACL: PaymentReceipt(PaymentId, Money(80.00, "EUR"), PaidAtUtc)
         ACL-->>Port: PaymentReceipt
         Port-->>App: PaymentReceipt
-    else Error Path: HTTP 402 / 422 / 503 (Foreign Error Code)
-        Ext-->>Adapt: 402 Payment Required { error: { code: "amount_mismatch", decline_code: "..." } }
-        Adapt-->>ACL: GatewayErrorResponseDto(code: "amount_mismatch")
+    else Business Error: HTTP 402 / 422 (Foreign Error Code)
+        Ext-->>Adapt: 402 Payment Required { error: { code: "amount_received_mismatch", decline_code: "..." } }
+        Adapt-->>ACL: GatewayError_DTO(code: "amount_received_mismatch")
         ACL->>Trans: ToDomainException(errorDto, purchaseId, expectedAmount)
         Trans-->>ACL: PaymentAmountMismatchException (or PaymentDeadlineExceededException)
+    else Transport Error: HTTP 502 / 503 / 504 or TimeoutException
+        Adapt-->>ACL: PaymentGatewayUnavailableException
+        Note over Adapt: Adapter handles transient transport failures; translator is not involved
         ACL-->>Port: throws DomainException
         Port-->>App: throws DomainException (caught by RFC 9457 ProblemDetails handler)
     end
@@ -173,13 +176,12 @@ sequenceDiagram
 
 ### 3.3 Domain Port C# Interface Signature
 
-Defined inside `EShopService.Billing.Domain` (or `BundleIt.Billing.Domain.Ports`), expressed strictly in our Ubiquitous Language using Lab 2 Value Objects and strongly typed identifiers—with zero references to HTTP clients or external SDK DTOs:
+The current application port is defined in `EShopService.Billing.Application.Ports`. It is expressed strictly in our Ubiquitous Language using domain Value Objects and strongly typed identifiers, with zero references to HTTP clients or external SDK DTOs:
 
 ```csharp
-namespace EShopService.Billing.Domain.Ports;
+namespace EShopService.Billing.Application.Ports;
 
-using BundleIt.SharedKernel.Identifiers;
-using BundleIt.SharedKernel.ValueObjects;
+using EShopService.Billing.Domain.ValueObjects;
 
 public sealed record PaymentReceipt(
     PaymentId PaymentId,
@@ -219,11 +221,21 @@ public interface IPaymentGatewayPort
 
 ### 3.4 Foreign-to-Domain Translation Mapping Table
 
-| External Gateway Element (Alien Model) | Direction | BundleIt Domain Equivalent (Lab 2 Model) | Translation & Validation Rule inside `PaymentGatewayTranslator` |
-|---|---|---|---|
-| `amount_received` (`long`, e.g., `8000`) + `currency` (`string`, e.g., `"eur"`) | Inbound $\rightarrow$ Domain | **`Money` (Value Object)** (`Money.Of(80.00m, "EUR")`) | Queries `CurrencyCatalog.TryGetMinorUnits(currency.ToUpperInvariant(), out var digits)`, divides `amount_received` by $10^{\text{digits}}$ (so `8000` `"eur"` $\rightarrow$ `80.00 EUR`, whereas `8000` `"jpy"` $\rightarrow$ `8000 JPY`), and constructs `Money.Of(...)` which enforces non-negative bounds and ISO 4217 catalog membership. |
-| `metadata["purchase_id"]` (`string` UUID) & `id` (`string`, e.g., `"pi_3Qx9..."`) | Bidirectional | **`PurchaseId`** & **`PaymentId`** (Strongly Typed IDs) | Validates UUID format for `PurchaseId` and maps the external opaque gateway reference to a deterministic/stored `PaymentId`, preventing primitive `string`/`Guid` swaps. |
-| `error.code = "amount_received_mismatch"` (or captured minor units $\neq$ expected) | Inbound Error $\rightarrow$ Domain Exception | **`PaymentAmountMismatchException`** *(Invariant #1)* | Prevents partial or over-captured gateway charges from entering the domain; raises our domain exception carrying expected vs. actual `Money`. |
-| `error.code = "payment_intent_expired"` / `"charge_expired"` | Inbound Error $\rightarrow$ Domain Exception | **`PaymentDeadlineExceededException`** *(Invariant #2)* | Translates provider timeout/expiry codes into our `PaymentDeadline` domain vocabulary so `Purchasing` can transition the `Purchase` to `Cancelled`. |
-| `error.code = "card_declined"` / `"insufficient_funds"` | Inbound Error $\rightarrow$ Domain Exception | **`PaymentDeclinedByProviderException`** *(Transition T2)* | Maps diverse bank/card decline codes into a single domain failure event (`PaymentAttemptFailed`) so `Purchase` tracks the 3-attempt retry limit cleanly. |
-| HTTP `502` / `503` / `504` or socket timeout | Inbound Error $\rightarrow$ Infrastructure/Domain Fault | **`PaymentGatewayUnavailableException`** | Caught after Polly retries exhaust; mapped by global `IExceptionHandler` to RFC 9457 `503 Service Unavailable` with `Retry-After` and W3C `traceparent`. |
+The table is the normative port-to-wire mapping. Foreign contract DTO names use the `*_DTO` suffix. UUID text is emitted in canonical `D` format with `CultureInfo.InvariantCulture`; UUID parsing uses `Guid.TryParse` (UUID syntax is culture-independent). Decimal formatting/parsing uses `CultureInfo.InvariantCulture`; localized numeric formatting or parsing is not permitted.
+
+| Exact `IPaymentGatewayPort` method signature | Foreign contract fields and CLR types | Translation/formatting and parsing contract | Domain result | Exact failure mapping (`DomainException.Code`) |
+|---|---|---|---|---|
+| `Task<PaymentReceipt> CapturePaymentAsync(PurchaseId purchaseId, Money expectedAmount, Guid idempotencyKey, CancellationToken cancellationToken = default)` | Request `GatewayChargeRequest_DTO`: `amount` (`long`), `currency` (`string`), `metadata` (`IReadOnlyDictionary<string,string>`, key `purchase_id` and UUID string value), `idempotency_key` (`string`). Response `GatewayChargeResponse_DTO`: `id` (`string`), `status` (`string`), `amount_received` (`long`), `currency` (`string`), `metadata` (`IReadOnlyDictionary<string,string>`), `processed_at` (`DateTimeOffset`). | Format decimal amounts through `Money.Amount.ToString(CultureInfo.InvariantCulture)` and parse with `decimal.Parse(..., CultureInfo.InvariantCulture)` before scaling. Normalize currency with `Trim().ToUpperInvariant()`; emit lowercase with `ToLowerInvariant()`. The outbound `amount` is `Money.Amount * 10^minorUnits`, rounded to integer with `MidpointRounding.ToEven` and checked into `long`; scales are PLN/EUR/USD/GBP/CHF=2 and JPY=0. Format purchase UUID and idempotency key as `ToString("D", CultureInfo.InvariantCulture)`. | `PaymentReceipt(PaymentId, PurchaseId, Money, DateTimeOffset)` | Provider error fields are translated by `PaymentGatewayTranslator.ToDomainException(...)` as detailed in the business-error rows below. |
+| Capture amount: response `amount_received` (`long`) + `currency` (`string`) | Inbound provider minor-unit amount and currency code (e.g. `8000`, `"eur"`). | Normalize currency with `Trim().ToUpperInvariant()`. Decode as `amount_received / 10^minorUnits`; construct `Money.Of(decodedAmount, normalizedCurrency)`. Currency scales and invariant numeric parsing are as specified in the capture row. | `Money` | Unsupported currency or invalid domain amount is rejected by value-object validation; it is not translated into a business provider error code. |
+| Capture purchase identity: response `metadata["purchase_id"]` (`string`, UUID) | Inbound `GatewayChargeResponse_DTO.metadata`, key `purchase_id`. | Parse the metadata string with `Guid.TryParse`; wrap the result as `PurchaseId`. The capture request writes this key using the canonical invariant `D` UUID string. | `PurchaseId` in `PaymentReceipt` | Invalid/missing UUID metadata is a translator input validation failure, not one of the listed provider business error codes. |
+| Capture gateway reference: response `id` (`string`, opaque provider reference) | Inbound `GatewayChargeResponse_DTO.id`; `status` is `string`, `processed_at` is `DateTimeOffset`. | Require non-empty `id` and `status == "succeeded"` (case-insensitive). Treat `id` as the external payment reference; derive the stable internal `PaymentId` from the first 16 bytes of SHA-256 over UTF-8 `id`. Retain `processed_at`. | External gateway reference mapped to internal `PaymentId` | Invalid/missing response fields are translator input validation failures, not provider business error mappings. |
+| `Task<RefundReceipt> IssueRefundAsync(PaymentId paymentId, PurchaseId purchaseId, Money refundAmount, Guid idempotencyKey, CancellationToken cancellationToken = default)` | Request `GatewayRefundRequest_DTO`: `amount` (`long`), `currency` (`string`), `payment_id` (`string`), `idempotency_key` (`string`). Response `GatewayRefundResponse_DTO`: `id` (`string`), `amount` (`long`), `currency` (`string`), `processed_at` (`DateTimeOffset`). | Use the same currency normalization, minor-unit scale, invariant decimal formatting/parsing, and `MidpointRounding.ToEven` rules as capture. Format `payment_id` from `PaymentId.Value` and `idempotency_key` as `ToString("D", CultureInfo.InvariantCulture)`. Map the opaque refund `id` to a deterministic `RefundId` using the first 16 bytes of SHA-256 over UTF-8 `id`; decode `amount / 10^minorUnits` into `Money.Of(...)`; retain `processed_at`. `purchaseId` is in the domain port signature but is not sent in the current foreign refund request. | `RefundReceipt(RefundId, original PaymentId, Money, DateTimeOffset)` | Refund-specific provider business errors are not currently translated by `PaymentGatewayTranslator`; do not infer capture mappings for refund errors. |
+| `Task<PaymentReceipt?> FindPaymentByPurchaseAsync(PurchaseId purchaseId, CancellationToken cancellationToken = default)` | Lookup key is foreign `metadata["purchase_id"]` (`string`, UUID); returned charge uses `GatewayChargeResponse_DTO` fields above. | Format purchase UUID as `ToString("D", CultureInfo.InvariantCulture)` for lookup. Parse the response through the same `Money`, `PurchaseId`, and external-reference mappings as capture. Not found returns `null`. | `PaymentReceipt` or `null` | Provider business errors use the capture mappings below; transport failures use the adapter mapping below. |
+| Foreign error schema: `GatewayError_DTO` | `code` (`string`), `decline_code` (`string?`), `http_status` (`int?`), `amount_received` (`long?`), `currency` (`string?`). | `PaymentGatewayTranslator.ToDomainException(error, purchaseId, expectedAmount)` dispatches on `code`; `decline_code` and `http_status` do not affect its mapping. If both `amount_received` and `currency` are present, decode the amount using the currency's minor-unit scale. | Provider failure fields supplied to the translator | The exact recognized `code` values and domain `Code` mappings follow. |
+| `GatewayError_DTO.code == "amount_received_mismatch"` (`code`: `string`; optional `amount_received`: `long`; optional `currency`: `string`) | Inbound capture business error. | `PaymentGatewayTranslator.ToDomainException(error, purchaseId, expectedAmount)` maps the code. When actual amount and currency are present, decode the minor units; if absent, current translator uses expected amount as the reported actual amount. | Domain failure | `PaymentAmountMismatchException`; `DomainException.Code` = `payment_amount_mismatch`. |
+| `GatewayError_DTO.code == "payment_intent_expired"` or `"charge_expired"` (`code`: `string`) | Inbound capture business error. | `PaymentGatewayTranslator.ToDomainException(...)` maps either exact provider code. | Domain failure | `PaymentDeadlineExceededException`; `DomainException.Code` = `payment_deadline_exceeded`. |
+| `GatewayError_DTO.code == "card_declined"` or `"insufficient_funds"` (`code`: `string`; optional `decline_code`: `string`) | Inbound capture business error. | `PaymentGatewayTranslator.ToDomainException(...)` maps either exact provider code to the same domain failure. | Domain failure | `PaymentDeclinedByProviderException`; `DomainException.Code` = `payment_declined_by_provider`. |
+| Capture/refund adapter transport failure: HTTP `502` / `503` / `504` or socket `TimeoutException` | HTTP response status or transport exception; not a translator DTO mapping. | `PaymentGatewayAdapter` / `*Adapter` handles transient transport failures and throws `PaymentGatewayUnavailableException`; it does not call `PaymentGatewayTranslator` for these. Resilience retries follow [`resilience-policies.md`](./resilience-policies.md). At the HTTP boundary the RFC 9457 error is `503 Service Unavailable` with `errorCode: billing.gateway_unavailable` and the catalog `Retry-After` behavior in [`rest-and-error-catalog.md`](./rest-and-error-catalog.md). | Domain/infrastructure fault | `PaymentGatewayUnavailableException`; `DomainException.Code` = `payment_gateway_unavailable`. The outward HTTP `errorCode` is `billing.gateway_unavailable`. |
+| Any other `GatewayError_DTO.code` (`string`) on capture | Inbound provider error code not explicitly recognized above. | `PaymentGatewayTranslator.ToDomainException(...)` uses its fallback mapping. | Domain failure | `PaymentGatewayUnavailableException`; `DomainException.Code` = `payment_gateway_unavailable`. |
+
+**Implementation gaps to resolve when coding the ACL:** `PaymentGatewayAdapter` currently turns unsuccessful HTTP responses into `PaymentGatewayUnavailableException` without deserializing `GatewayError_DTO`; `FindPaymentByPurchaseAsync` has no matching adapter method (the existing lookup takes `PaymentId`); and the refund adapter has no foreign error-code translation. These remain documented gaps, not completed behaviors.

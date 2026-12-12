@@ -22,7 +22,8 @@ public sealed class CleanArchitectureGuardTests
 
     private static readonly Assembly[] InfrastructureAssemblies =
     [
-        Assembly.Load("EShopService.Bundles.Infrastructure")
+        Assembly.Load("EShopService.Bundles.Infrastructure"),
+        Assembly.Load("EShopService.Billing.Infrastructure")
     ];
 
     [Fact]
@@ -33,9 +34,14 @@ public sealed class CleanArchitectureGuardTests
             var result = Types.InAssembly(assembly)
                 .ShouldNot()
                 .HaveDependencyOnAny(
-                    ".Application",
-                    ".Infrastructure",
-                    ".Presentation",
+                    "EShopService.Bundles.Application",
+                    "EShopService.Bundles.Infrastructure",
+                    "EShopService.Bundles.Presentation",
+                    "EShopService.Billing.Application",
+                    "EShopService.Billing.Infrastructure",
+                    "EShopService.Billing.Presentation",
+                    "EShopService.Licensing.Application",
+                    "EShopService.Licensing.Infrastructure",
                     "Microsoft.EntityFrameworkCore")
                 .GetResult();
 
@@ -97,7 +103,7 @@ public sealed class CleanArchitectureGuardTests
             {
                 Types.InAssembly(assembly).That().HaveNameEndingWith("Repository").Should().NotBePublic().GetResult(),
                 Types.InAssembly(assembly).That().HaveNameEndingWith("DbContext").Should().NotBePublic().GetResult(),
-                Types.InAssembly(assembly).That().ResideInNamespace(".Infrastructure.Acl").Should().NotBePublic().GetResult()
+                Types.InAssembly(assembly).That().ResideInNamespaceMatching(@"\.Infrastructure\.Acl").Should().NotBePublic().GetResult()
             };
 
             Assert.True(results.All(result => result.IsSuccessful),

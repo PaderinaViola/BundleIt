@@ -192,3 +192,49 @@ Aggregates refer to each other **only by these identifiers**. For example, `Purc
 |---|---|---|
 | Artist, Buyer, Bundle, BundleItem, Cart, CartLine, Purchase, Payment, AccessRight, UsageRecord, Payout, Invoice | **Entity** | Has an identity and a life cycle. Its attributes change while it stays the same object (a cart gains lines, a purchase goes from pending to refunded). |
 | Money, Quantity, TaxId, BillingDetails, PaymentDeadline, UsageSummary, SeriesPart, ArtFile | **Value Object** | Described only by its values, immutable, interchangeable. A change means a replacement. |
+
+## 6. DomainException catalog and stable codes
+
+Every exception below derives from `DomainException`; `Code` is its stable, lower-case `snake_case` contract. The purchase aggregate states and transitions are enumerated as T1–T9 in [`stateDiagram-purchase.md`](./stateDiagram-purchase.md).
+
+| DomainException subclass | `Code` |
+|---|---|
+| `InvalidPriceException` | `invalid_price` |
+| `InvalidCurrencyException` | `invalid_currency` |
+| `CurrencyMismatchException` | `currency_mismatch` |
+| `InvalidQuantityException` | `invalid_quantity` |
+| `InvalidTaxIdException` | `invalid_tax_id` |
+| `InvalidBillingDetailsException` | `invalid_billing_details` |
+| `InvalidPaymentDeadlineException` | `invalid_payment_deadline` |
+| `InvalidUsageSummaryException` | `invalid_usage_summary` |
+| `InvalidSeriesPartException` | `invalid_series_part` |
+| `InvalidArtFileException` | `invalid_art_file` |
+| `BusinessBuyerTaxIdRequiredException` | `business_buyer_tax_id_required` |
+| `PaymentAmountMismatchException` | `payment_amount_mismatch` |
+| `PaymentDeadlineExceededException` | `payment_deadline_exceeded` |
+| `PurchaseNotPayableException` | `purchase_not_payable` |
+| `PaidPurchaseCancellationException` | `paid_purchase_cancellation` |
+| `PurchaseNotPaidException` | `purchase_not_paid` |
+| `InvalidPurchaseTransitionException` | `invalid_purchase_transition` |
+| `RefundWindowClosedException` | `refund_window_closed` |
+| `RefundAlreadyRequestedException` | `refund_already_requested` |
+| `RefundNotEligibleException` | `refund_not_eligible` |
+| `RefundRejectionNotAllowedException` | `refund_rejection_not_allowed` |
+| `DownloadLicenseRequiredException` | `download_license_required` |
+| `AccessRevocationNotAllowedException` | `access_revocation_not_allowed` |
+| `BundleArchivedException` | `bundle_archived` |
+| `EmptyBundleException` | `empty_bundle` |
+| `InvalidBundlePricingException` | `invalid_bundle_pricing` |
+| `InvalidBundleLicenseTypeException` | `bundle.invalid_license_type` |
+| `CartLimitExceededException` | `cart_limit_exceeded` |
+| `CartCurrencyMismatchException` | `cart_currency_mismatch` |
+| `CartAlreadyCheckedOutException` | `cart_already_checked_out` |
+| `EmptyCartException` | `empty_cart` |
+| `InsufficientPayoutBalanceException` | `insufficient_payout_balance` |
+| `PaymentDeclinedByProviderException` | `payment_declined_by_provider` |
+| `PaymentGatewayUnavailableException` | `payment_gateway_unavailable` |
+| `IdempotencyKeyConflictException` | `idempotency_key_conflict` |
+| `MissingIdempotencyKeyException` | `missing_idempotency_key` |
+| `InvalidIdempotencyKeyException` | `invalid_idempotency_key` |
+| `BundleDeletionNotAllowedException` | `bundle_deletion_not_allowed` |
+| `ReportedItemException` | `reported_item` |

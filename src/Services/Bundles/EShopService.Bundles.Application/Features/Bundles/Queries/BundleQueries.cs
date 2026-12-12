@@ -16,7 +16,7 @@ internal sealed class GetBundleByIdQueryHandler : IQueryHandler<GetBundleByIdQue
 
     public async Task<BundleDto?> Handle(GetBundleByIdQuery query, CancellationToken cancellationToken = default)
     {
-        var bundle = await _repository.GetByIdAsync(new BundleId(query.BundleId), cancellationToken);
+        var bundle = await _repository.GetByIdReadOnlyAsync(new BundleId(query.BundleId), cancellationToken);
         return bundle is null ? null : BundleDtoMapper.Map(bundle);
     }
 }

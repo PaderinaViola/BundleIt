@@ -83,7 +83,7 @@ We will extract **`Billing / Payouts`** as our first standalone microservice (`e
 
 ## 6. Polly v8 Resilience Parameter Contract (`Purchasing` $\rightarrow$ `Billing`)
 
-The canonical policy is `docs/architecture/resilience-policies.md`. Any Polly v8 or `Microsoft.Extensions.Http.Resilience` pipeline for this call **MUST** preserve this outer-to-inner order and calibrated configuration. The timeout budget is mathematically consistent: $\text{TotalRequestTimeout} > (N_{\text{retries}} + 1) \cdot \text{AttemptTimeout} + \text{Backoff}$, specifically $22.0\text{ s} > 4 \times 3.0\text{ s} + (1.0 + 2.0 + 4.0)\text{ s} = 19.0\text{ s}$.
+The canonical policy is `docs/architecture/resilience-policies.md`; the separate `Invoicing -> Legacy ERP` simulator mission is not the BundleIt configuration. Any Polly v8 or `Microsoft.Extensions.Http.Resilience` pipeline for this call **MUST** preserve this outer-to-inner order and calibrated configuration. Its required values are `AttemptTimeout = 3.0 s`, `MaxRetryAttempts = 3` with exponential `BaseDelay = 1.0 s` and jitter, `TotalRequestTimeout = 22.0 s`, circuit breaker `FailureRatio = 0.60` / `SamplingDuration = 30 s` / `MinimumThroughput = 10` / `BreakDuration = 12 s`, and bulkhead `PermitLimit = 50` / `QueueLimit = 25`. The timeout budget is mathematically consistent: $\text{TotalRequestTimeout} > (N_{\text{retries}} + 1) \cdot \text{AttemptTimeout} + \text{Backoff}$, specifically $22.0\text{ s} > 4 \times 3.0\text{ s} + (1.0 + 2.0 + 4.0)\text{ s} = 19.0\text{ s}$.
 
 | Polly v8 Pipeline Layer (Outer $\rightarrow$ Inner) | Configured Value | Architectural Justification |
 |---|---|---|

@@ -18,6 +18,8 @@
 | **2. `TotalRequestTimeout`** | `117.0 s` | `22.0 s` |
 | **1. `Fallback` Strategy** | Store & Forward (`HTTP 202 PendingAccountingBooking`) | Controlled Fail Fast (`HTTP 503` + `Retry-After`) |
 
+The `Invoicing -> Legacy ERP` column records a separate simulator mission, not a BundleIt pipeline. The BundleIt `Purchasing -> Billing` implementation MUST follow only the calibrated `Ordering -> Payments.Api` column and the normative BundleIt matrix below.
+
 ## BundleIt Resilience Specification (Lab 6)
 
 **Scope:** The primary synchronous checkout call from `Purchasing` (Core) to `Billing / Payouts` (Generic), implemented by `EShopService.Purchasing.Application` calling its outbound `IPaymentGatewayPort`. The `HttpBillingGatewayAdapter` translates that port call into `POST /api/v1/payments/authorizations` on `EShopService.Billing`. The cross-context API is the Open Host Service / Published Language contract in `docs/contracts/openapi-billing.yaml`; Billing's external provider remains behind its own ACL.

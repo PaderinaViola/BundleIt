@@ -39,6 +39,21 @@ public sealed class BundleTests
     }
 
     [Fact]
+    public void AddItem_WhenItemIdAlreadyExists_ThrowsDuplicateBundleItemExceptionWithoutMutatingItems()
+    {
+        var bundle = new Bundle(ArtistId.New(), "Art Pack", LicenseType.Personal, Money.Of(15m, "EUR"));
+        var itemId = BundleItemId.New();
+        bundle.AddItem(itemId, "Original Item", LicenseType.Personal);
+
+        var exception = Assert.Throws<DuplicateBundleItemException>(() =>
+            bundle.AddItem(itemId, "Duplicate Item", LicenseType.Personal));
+
+        Assert.Equal("bundles.duplicate_item", exception.Code);
+        Assert.Single(bundle.Items);
+        Assert.Equal("Original Item", bundle.Items.Single().Name);
+    }
+
+    [Fact]
     public void Publish_WhenEmpty_ThrowsEmptyBundleException()
     {
         var bundle = new Bundle(ArtistId.New(), "Empty Pack", LicenseType.Personal, Money.Of(15m, "EUR"));

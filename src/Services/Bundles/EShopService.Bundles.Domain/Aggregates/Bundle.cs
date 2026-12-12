@@ -31,6 +31,21 @@ public sealed class Bundle
         Description = null!;
     }
 
+    public static Bundle CreatePersonal(
+        ArtistId primaryArtistId,
+        string title,
+        Money personalPrice,
+        string description = "Digital asset bundle") =>
+        new(primaryArtistId, title, LicenseType.Personal, personalPrice, description: description);
+
+    public static Bundle CreateCommercial(
+        ArtistId primaryArtistId,
+        string title,
+        Money personalPrice,
+        Money? commercialPrice = null,
+        string description = "Digital asset bundle") =>
+        new(primaryArtistId, title, LicenseType.Commercial, personalPrice, commercialPrice, description);
+
     public Bundle(
         ArtistId primaryArtistId,
         string title,
@@ -78,6 +93,9 @@ public sealed class Bundle
 
         if (license != PackLicenseType)
             throw new InvalidLicenseException(license.ToString(), PackLicenseType.ToString());
+
+        if (_items.Any(item => item.ItemId == itemId))
+            throw new DuplicateBundleItemException(itemId.Value);
 
         _items.Add(new BundleItem(itemId, name, license, description, fileFormat, fileSizeBytes));
     }

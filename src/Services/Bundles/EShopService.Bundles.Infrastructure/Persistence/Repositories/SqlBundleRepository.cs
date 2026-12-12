@@ -18,6 +18,14 @@ internal sealed class SqlBundleRepository : IBundleRepository
             .FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
     }
 
+    public async Task<Bundle?> GetByIdReadOnlyAsync(BundleId id, CancellationToken cancellationToken = default)
+    {
+        return await _dbContext.Bundles
+            .AsNoTracking()
+            .Include(b => b.Items)
+            .FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
+    }
+
     public async Task<IReadOnlyList<Bundle>> GetAllAsync(CancellationToken cancellationToken = default)
     {
         return await _dbContext.Bundles
