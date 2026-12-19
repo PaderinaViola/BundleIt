@@ -10,12 +10,11 @@ namespace EShopService.Billing.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(
+    public static IServiceCollection AddBillingInfrastructure(
         this IServiceCollection services,
         IConfiguration configuration)
     {
-        // Configure DbContext
-        var useInMemory = configuration.GetValue<bool>("UseInMemoryDatabase", false);
+        var useInMemory = configuration.GetValue<bool>("Persistence:UseInMemoryDatabase", false);
         if (useInMemory)
         {
             services.AddDbContext<BillingDbContext>(options =>
@@ -30,18 +29,48 @@ public static class DependencyInjection
                     sqlOptions.MigrationsHistoryTable("__EFMigrationsHistory", "billing")));
         }
 
-        services.AddScoped<PaymentGatewayTranslator>();
-        services.AddHttpClient<PaymentGatewayAdapter>(client =>
+        services.AddScoped<IBillingRecordStore, SqlBillingRecordStore>();
+        services.AddScoped<IIdempotencyStore, SqlIdempotencyStore>();
+
+        var redisConnectionString = configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redisConnectionString))
         {
-            var baseAddress = configuration["PaymentGateway:BaseAddress"];
-            if (!string.IsNullOrWhiteSpace(baseAddress))
-                client.BaseAddress = new Uri(baseAddress, UriKind.Absolute);
-        });
-        services.AddScoped<IPaymentGatewayPort, PaymentGatewayAcl>();
-        services.AddScoped<IIdempotencyService, IdempotencyService>();
+            services.AddStackExchangeRedisCache(options =>
+            {
+                options.Configuration = redisConnectionString;
+                options.InstanceName = "eshop:billing:";
+            });
+        }
+        else
+        {
+            services.AddDistributedMemoryCache();
+        }
+
+        var paymentGatewayBaseAddress = configuration["PaymentGateway:BaseAddress"];
+        if (Uri.TryCreate(paymentGatewayBaseAddress, UriKind.Absolute, out var paymentGatewayUri))
+        {
+            services.AddScoped<PaymentGatewayTranslator>();
+            services.AddHttpClient<PaymentGatewayAdapter>(client => client.BaseAddress = paymentGatewayUri);
+            services.AddScoped<IPaymentGatewayPort, PaymentGatewayAcl>();
+        }
+        else
+        {
+            services.AddScoped<IPaymentGatewayPort, DeterministicPaymentGateway>();
+        }
+
         services.AddHostedService<OutboxMessagePublisher>();
 
         return services;
+    }
+
+    public static async Task ApplyBillingMigrationsAsync(this IServiceProvider serviceProvider)
+    {
+        await using var scope = serviceProvider.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<BillingDbContext>();
+        if (db.Database.IsRelational())
+            await db.Database.MigrateAsync();
+        else
+            await db.Database.EnsureCreatedAsync();
     }
 }
 

@@ -1,92 +1,120 @@
-using Microsoft.AspNetCore.Mvc;
-using EShopService.Billing.Application.CommandHandlers;
-using EShopService.Billing.Application.QueryHandlers;
+using EShopService.Billing.Application;
+using EShopService.Billing.Application.Ports;
+using EShopService.Billing.Domain.Exceptions;
 using EShopService.Billing.Domain.ValueObjects;
-using EShopService.Billing.Presentation.Dtos;
+using EShopService.Billing.Presentation.Contracts;
+using Microsoft.AspNetCore.Mvc;
 
 namespace EShopService.Billing.Presentation.Controllers;
 
 [ApiController]
 [Route("api/v1/payments")]
-public sealed class PaymentsController : ControllerBase
+public sealed class PaymentsController : IdempotentControllerBase
 {
-    private readonly AuthorizePaymentCommandHandler _authorizePaymentHandler;
-    private readonly GetPaymentByIdQueryHandler _getPaymentHandler;
-    private readonly IssueRefundCommandHandler _issueRefundHandler;
+    private readonly IBillingService _billingService;
 
-    public PaymentsController(
-        AuthorizePaymentCommandHandler authorizePaymentHandler,
-        GetPaymentByIdQueryHandler getPaymentHandler,
-        IssueRefundCommandHandler issueRefundHandler)
-    {
-        _authorizePaymentHandler = authorizePaymentHandler;
-        _getPaymentHandler = getPaymentHandler;
-        _issueRefundHandler = issueRefundHandler;
-    }
+    public PaymentsController(IIdempotencyStore idempotencyStore, IBillingService billingService)
+        : base(idempotencyStore) => _billingService = billingService;
 
-    [HttpPost("authorizations")]
-    public async Task<ActionResult<PaymentAuthorizationResponse>> AuthorizePayment(
-        [FromBody] AuthorizePaymentRequest request,
-        [FromHeader(Name = "Idempotency-Key")] Guid idempotencyKey,
+    [HttpPost("authorizations", Name = "authorizePayment")]
+    [ProducesResponseType(typeof(PaymentAuthorizationResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status503ServiceUnavailable)]
+    public Task<IActionResult> AuthorizePayment(
+        [FromBody] AuthorizePaymentRequestDto request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken = default)
     {
-        var totalMoney = Money.Of(request.TotalAmount.Amount, request.TotalAmount.Currency);
-        var purchaseIds = request.Allocations.Select(a => a.PurchaseId).ToArray();
+        var totalAmount = Money.Of(request.TotalAmount.Amount, request.TotalAmount.Currency);
+        var purchaseIds = request.Allocations.Select(allocation => allocation.PurchaseId).ToArray();
 
-        var result = await _authorizePaymentHandler.HandleAsync(
-            request.BuyerId, totalMoney, purchaseIds, idempotencyKey, cancellationToken);
-
-        var response = new PaymentAuthorizationResponse(
-            result.PaymentId,
-            result.Authorized,
-            result.Status,
-            result.ProviderReference,
-            result.FailureReasonCode,
-            result.ProcessedAtUtc);
-
-        return Ok(response);
+        return ExecuteIdempotentAsync(
+            request,
+            idempotencyKey,
+            StatusCodes.Status200OK,
+            async token =>
+            {
+                var result = await _billingService.AuthorizePaymentAsync(
+                    request.BuyerId, totalAmount, purchaseIds, Guid.Parse(idempotencyKey!), token);
+                return new PaymentAuthorizationResponseDto
+                {
+                    PaymentId = result.PaymentId,
+                    Authorized = result.Authorized,
+                    Status = Enum.Parse<PaymentStatusDto>(result.Status),
+                    ProviderReference = result.ProviderReference,
+                    FailureReasonCode = result.FailureReasonCode,
+                    ProcessedAtUtc = result.ProcessedAtUtc
+                };
+            },
+            cancellationToken);
     }
 
-    [HttpGet("{paymentId}")]
-    public async Task<ActionResult<PaymentDetailsResponse>> GetPayment(
-        Guid paymentId,
+    [HttpGet("{paymentId:guid}", Name = "getPaymentById")]
+    [ProducesResponseType(typeof(PaymentDetailsResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<PaymentDetailsResponseDto>> GetPaymentById(
+        [FromRoute] Guid paymentId,
         CancellationToken cancellationToken = default)
     {
-        var result = await _getPaymentHandler.HandleAsync(paymentId, cancellationToken);
-        if (result == null)
-            return NotFound();
+        var result = await _billingService.GetPaymentByIdAsync(paymentId, cancellationToken);
+        if (result is null)
+            throw new PaymentNotFoundException(paymentId);
 
-        var response = new PaymentDetailsResponse(
-            result.PaymentId,
-            result.BuyerId,
-            new MoneyDto(result.Amount, result.Currency),
-            result.Status,
-            result.InvoiceId,
-            result.CreatedAtUtc);
-
-        return Ok(response);
+        return Ok(new PaymentDetailsResponseDto
+        {
+            PaymentId = result.PaymentId,
+            BuyerId = result.BuyerId,
+            TotalAmount = new MoneyDto { Amount = result.Amount, Currency = result.Currency },
+            Status = Enum.Parse<PaymentStatusDto>(result.Status),
+            InvoiceId = result.InvoiceId,
+            CreatedAtUtc = result.CreatedAtUtc
+        });
     }
 
-    [HttpPost("{paymentId}/refunds")]
-    public async Task<ActionResult<RefundResponse>> IssueRefund(
-        Guid paymentId,
-        [FromBody] RefundPaymentRequest request,
-        [FromHeader(Name = "Idempotency-Key")] Guid idempotencyKey,
+    [HttpPost("{paymentId:guid}/refunds", Name = "issuePaymentRefund")]
+    [ProducesResponseType(typeof(RefundResponseDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status503ServiceUnavailable)]
+    public Task<IActionResult> IssuePaymentRefund(
+        [FromRoute] Guid paymentId,
+        [FromBody] RefundPaymentRequestDto request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken = default)
     {
-        var refundMoney = Money.Of(request.RefundAmount.Amount, request.RefundAmount.Currency);
+        var refundAmount = Money.Of(request.RefundAmount.Amount, request.RefundAmount.Currency);
 
-        var result = await _issueRefundHandler.HandleAsync(
-            paymentId, request.PurchaseId, refundMoney, request.Reason, idempotencyKey, cancellationToken);
-
-        var response = new RefundResponse(
-            result.RefundId,
-            result.PaymentId,
-            result.PurchaseId,
-            new MoneyDto(result.Amount, result.Currency),
-            result.Status,
-            result.RefundedAtUtc);
-
-        return Ok(response);
+        return ExecuteIdempotentAsync(
+            request,
+            idempotencyKey,
+            StatusCodes.Status200OK,
+            async token =>
+            {
+                var result = await _billingService.IssuePaymentRefundAsync(
+                    paymentId,
+                    request.PurchaseId,
+                    refundAmount,
+                    request.Reason,
+                    Guid.Parse(idempotencyKey!),
+                    token);
+                return new RefundResponseDto
+                {
+                    RefundId = result.RefundId,
+                    PaymentId = result.PaymentId,
+                    PurchaseId = result.PurchaseId,
+                    RefundedAmount = new MoneyDto { Amount = result.Amount, Currency = result.Currency },
+                    Status = Enum.Parse<RefundStatusDto>(result.Status),
+                    RefundedAtUtc = result.RefundedAtUtc
+                };
+            },
+            cancellationToken);
     }
 }

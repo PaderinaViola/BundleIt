@@ -17,7 +17,7 @@ The `docs/architecture/*.md` specifications are the Single Source of Truth for d
 | **Decomposition Roadmap** | `docs/architecture/decomposition-roadmap.md` | Disintegrators vs. Integrators, module extraction order (Stages 0–3), Data Surgery (`Database-per-Service`), and the Strangler Fig migration plan for `Billing / Payouts`. |
 | **ADR-003 & NFR Scenarios** | `docs/architecture/adr-003-decomposition-and-communication.md` | Cross-context HTTP/event rules, Polly v8 resilience parameter contract, and NFR quality attribute scenarios. |
 | **Resilience Policy Calibration** | `docs/architecture/resilience-policies.md` | Any Polly v8 / `Microsoft.Extensions.Http.Resilience` pipeline implementation **MUST** use this specification's calibrated layer order and numeric parameters. |
-| **Billing OpenAPI 3.1 Contract** | `docs/contracts/openapi-billing.yaml` | Contract-First HTTP schema, required `Idempotency-Key` headers, JSON Schema Value Object bounds, request/response `examples`, and RFC 9457 `ProblemDetails` error responses. |
+| **OpenAPI 3.1 API Contracts** | `docs/contracts/openapi-*.yaml` | Contract-First routes, request/response DTO schemas, JSON Schema constraints, required `Idempotency-Key` headers, and RFC 9457 `ProblemDetails` errors. |
 | **REST & Error Catalog** | `docs/architecture/rest-and-error-catalog.md` | REST resource/state transitions, cursor pagination, server-side idempotency execution, and RFC 9457 status/error/retry mappings. |
 
 Any Polly v8 or `Microsoft.Extensions.Http.Resilience` pipeline implementation **MUST** use the calibrated layer order and numeric parameters in `docs/architecture/resilience-policies.md`: `Fallback` -> `TotalRequestTimeout` -> `Retry` -> `Circuit Breaker + Bulkhead` -> `AttemptTimeout`; `AttemptTimeout = 3.0 s`, `MaxRetryAttempts = 3` with exponential `BaseDelay = 1.0 s` and jitter, `TotalRequestTimeout = 22.0 s`, circuit breaker `FailureRatio = 0.60` / `SamplingDuration = 30 s` / `MinimumThroughput = 10` / `BreakDuration = 12 s`, and bulkhead `PermitLimit = 50` / `QueueLimit = 25`.
@@ -59,12 +59,15 @@ Full technical predicates live in `docs/architecture/fitness-functions.md`. All 
 
 ## 4. API & Integration Standards
 
-- **Contract-First OpenAPI 3.1:** Implement HTTP controllers and typed `IHttpClientFactory` consumers strictly against `docs/contracts/openapi-billing.yaml`. Do not share `.dll` contract assemblies across services; use minimal **Tolerant Reader** DTOs on the consumer side.
+- **Contract-First OpenAPI 3.1:** Implement HTTP controllers and typed `IHttpClientFactory` consumers strictly against the applicable `docs/contracts/openapi-*.yaml` contract. Do not share `.dll` contract assemblies across services; use minimal **Tolerant Reader** DTOs on the consumer side.
 - **Versioning & Backward Compatibility:** Follow `/api/v1/` URI versioning, Postel's Law (`additionalProperties: false` on requests, liberal reading on responses), and RFC 8594 `Deprecation` / `Sunset` headers as specified in `docs/architecture/fitness-functions.md`.
 - **Business Intent Endpoints:** Model state transitions as intent sub-resources (`POST /api/v1/payments/authorizations`, `POST /api/v1/payments/{paymentId}/refunds`, `POST /api/v1/payouts/disbursements`), never anemic `PUT` state overwrites.
 - **REST resource and transition design:** Use versioned `/api/v1/` resource paths and noun-based intention sub-resources for state changes. Never use an anemic `PUT` to overwrite a whole aggregate; `PUT` may replace a specific sub-resource only. Keep routes, status codes, and lifecycle preconditions aligned with `docs/architecture/rest-and-error-catalog.md` and the relevant OpenAPI contract.
 - **Mandatory Idempotency & RFC 9457 Problem Details:** Every mutating `POST` endpoint must require the `Idempotency-Key` UUID header. Derive or obtain it deterministically from the business intent before entering Polly retries and reuse it with an identical payload; never call `Guid.NewGuid()` inside a Polly Retry delegate or retried HTTP method. Document `Idempotent-Replayed` on replayable success responses. Return errors as RFC 9457 `application/problem+json` using the catalog's `errorCode`, HTTP status, and retry semantics. Controllers must contain zero `try-catch` blocks: the central ASP.NET Core `IExceptionHandler` maps validation, domain, idempotency, and infrastructure failures and preserves the W3C `traceId`.
 - **Stable keys across Polly retries:** Derive or obtain `Idempotency-Key` deterministically from the business intent (for example, `{purchaseId}:{attemptNumber}` encoded as a UUID, or passed on the command) and persist it before entering Polly's retry loop. Reuse the same key and payload on every retry; never call `Guid.NewGuid()` inside a retried HTTP method. A new business attempt receives a new attempt number/key.
+- **Lab 6 Contract-First alignment:** Maintain 100% alignment with the applicable `docs/contracts/openapi-*.yaml` contract: routes use `/api/v1/...`; JSON property names, required fields, nullable C# types, and every JSON Schema constraint must match. Apply DataAnnotations such as `[Required]`, `[Range]`, `[RegularExpression]`, `[StringLength]`, `[MinLength]`, and `[MaxLength]` where applicable. Serialize string enums with `JsonStringEnumConverter` using the contract's exact enum values. Mutating requests must require `Idempotency-Key`; verify its associated payload by a SHA-256 digest and return RFC 9457 `application/problem+json` errors with a stable `errorCode` for mismatches and other errors.
+- **Integration tests:** Inside `*.IntegrationTests`, never use `UseInMemoryDatabase` or repository/handler mocks (for example, `Mock<IRepository>`). Testcontainers with real SQL Server and Redis containers are mandatory.
+- **Repo-root CLI commands:** Every CLI command run from the repository root must specify `EShopService.sln` or a single `.csproj` path.
 
 ---
 
@@ -78,11 +81,11 @@ Full technical predicates live in `docs/architecture/fitness-functions.md`. All 
 
 Follow **Plan -> Red -> Green** for every change, then refactor and perform the mutation sanity check:
 1. Write xUnit tests from the Given-When-Then tables in `docs/architecture/stateDiagram-purchase.md` **before** writing production code.
-2. Run the full test and architecture guard suite:
+2. Run the full test and architecture guard suite from the repository root, specifying the solution or a single project path:
    ```bash
-   dotnet build --no-restore
-   dotnet test --no-build
-   dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests"
+   dotnet build EShopService.sln --no-restore
+   dotnet test EShopService.sln --no-build
+   dotnet test EShopService.sln --filter "FullyQualifiedName~CleanArchitectureGuardTests"
    ```
 3. Perform a quick mutation sanity check (temporarily comment out a domain guard or invariant check to confirm the test suite turns RED, then restore it).
 4. Write domain and translator tests with xUnit AAA (Arrange–Act–Assert), without mocks for domain or translator logic.

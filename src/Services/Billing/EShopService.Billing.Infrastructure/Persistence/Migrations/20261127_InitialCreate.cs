@@ -1,9 +1,13 @@
+using EShopService.Billing.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable
 
 namespace EShopService.Billing.Infrastructure.Persistence.Migrations
 {
+    [DbContext(typeof(BillingDbContext))]
+    [Migration("20261127000000_InitialCreate")]
     /// <inheritdoc />
     public partial class InitialCreate : Migration
     {

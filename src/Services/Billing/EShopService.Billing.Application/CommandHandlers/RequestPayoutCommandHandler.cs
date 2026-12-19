@@ -1,9 +1,14 @@
+using EShopService.Billing.Application.Ports;
 using EShopService.Billing.Domain.ValueObjects;
 
 namespace EShopService.Billing.Application.CommandHandlers;
 
-public sealed class RequestPayoutCommandHandler
+internal sealed class RequestPayoutCommandHandler
 {
+    private readonly IBillingRecordStore _recordStore;
+
+    public RequestPayoutCommandHandler(IBillingRecordStore recordStore) => _recordStore = recordStore;
+
     public async Task<PayoutResult> HandleAsync(
         Guid artistId,
         Money requestedAmount,
@@ -12,16 +17,23 @@ public sealed class RequestPayoutCommandHandler
     {
         ArgumentNullException.ThrowIfNull(requestedAmount);
 
-        // TODO: Implement payout logic once Payout aggregate is added to domain
-        await Task.CompletedTask;
-
-        return new PayoutResult(
-            Guid.NewGuid(),
+        var result = new PayoutResult(
+            idempotencyKey,
             artistId,
             requestedAmount.Amount,
             requestedAmount.Currency,
             "Processing",
             DateTimeOffset.UtcNow);
+
+        await _recordStore.SavePayoutAsync(new BillingPayoutRecord(
+            result.PayoutId,
+            result.ArtistId,
+            result.Amount,
+            result.Currency,
+            result.Status,
+            result.RequestedAtUtc), cancellationToken);
+
+        return result;
     }
 }
 

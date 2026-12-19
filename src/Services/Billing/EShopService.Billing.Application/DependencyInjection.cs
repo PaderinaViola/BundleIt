@@ -12,6 +12,7 @@ public static class DependencyInjection
         services.AddScoped<GetPaymentByIdQueryHandler>();
         services.AddScoped<IssueRefundCommandHandler>();
         services.AddScoped<RequestPayoutCommandHandler>();
+        services.AddScoped<IBillingService, BillingService>();
 
         return services;
     }

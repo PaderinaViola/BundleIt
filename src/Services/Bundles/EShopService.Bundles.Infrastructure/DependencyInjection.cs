@@ -39,6 +39,20 @@ public static class DependencyInjection
         services.AddScoped<IBundleRepository, SqlBundleRepository>();
         services.AddScoped<IBundlesDataSeeder, BundlesDataSeeder>();
 
+        var redisConnectionString = configuration.GetConnectionString("Redis");
+        if (!string.IsNullOrWhiteSpace(redisConnectionString))
+        {
+            services.AddStackExchangeRedisCache(options =>
+            {
+                options.Configuration = redisConnectionString;
+                options.InstanceName = "eshop:bundles:";
+            });
+        }
+        else
+        {
+            services.AddDistributedMemoryCache();
+        }
+
         return services;
     }
 }

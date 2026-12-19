@@ -20,7 +20,7 @@ The `docs/architecture/*.md` specifications are the Single Source of Truth for d
 | Architectural fitness functions | Static and runtime guard predicates, API versioning, and quality thresholds | `docs/architecture/fitness-functions.md` |
 | Decomposition roadmap | Context extraction sequence, database-per-service, and Strangler Fig plan | `docs/architecture/decomposition-roadmap.md` |
 | ADR-003 and NFR scenarios | Cross-context communication and resilience requirements | `docs/architecture/adr-003-decomposition-and-communication.md` |
-| Billing API contract | OpenAPI 3.1 requests, responses, and errors | `docs/contracts/openapi-billing.yaml` |
+| OpenAPI API contracts | Contract-First routes, request/response DTO schemas, JSON Schema constraints, idempotency, and RFC 9457 errors | `docs/contracts/openapi-*.yaml` |
 
 ### 1.1 Domain Layer (`*.Domain`) — Absolute Purity
 
@@ -148,6 +148,9 @@ Use xUnit tests in **Arrange–Act–Assert (AAA)** form. Test domain invariants and
 - Require a UUID `Idempotency-Key` on every mutating `POST`. Derive or obtain it from the business intent before entering Polly retries, reuse the same key and payload across retries, and never call `Guid.NewGuid()` inside a Polly Retry delegate or retried HTTP method.
 - Document `Idempotent-Replayed` on replayable `200`/`201` responses. A concurrent in-flight request returns `409` with `Retry-After`; a payload mismatch returns `422`; transient provider outages return `503` and may be retried only with the identical key and payload.
 - Map all exceptions centrally through `IExceptionHandler` to `application/problem+json`; controllers must not catch errors or construct ad-hoc problem responses. Follow the REST/error catalog and OpenAPI contract.
+- **Lab 6 Contract-First alignment:** Maintain 100% alignment with the applicable `docs/contracts/openapi-*.yaml` contract: routes use `/api/v1/...`; JSON property names, required fields, nullable C# types, and every JSON Schema constraint must match. Apply DataAnnotations such as `[Required]`, `[Range]`, `[RegularExpression]`, `[StringLength]`, `[MinLength]`, and `[MaxLength]` where applicable. Serialize string enums with `JsonStringEnumConverter` using the contract's exact enum values. Mutating requests must require `Idempotency-Key`; verify its associated payload by a SHA-256 digest and return RFC 9457 `application/problem+json` errors with a stable `errorCode` for mismatches and other errors.
+- **Integration tests:** Inside `*.IntegrationTests`, never use `UseInMemoryDatabase` or repository/handler mocks (for example, `Mock<IRepository>`). Testcontainers with real SQL Server and Redis containers are mandatory.
+- **Repo-root CLI commands:** Every CLI command run from the repository root must specify `EShopService.sln` or a single `.csproj` path.
 
 ---
 
@@ -337,17 +340,17 @@ public sealed class BundleArchivedException : DomainException
 
 Follow **Plan -> Red -> Green**: plan against the specifications, write a failing AAA xUnit test, implement the smallest change that passes, then refactor and verify.
 
-Run these commands before submitting a pull request:
+Run these commands from the repository root before submitting a pull request, specifying the solution or a single project path:
 
 ```bash
 # 1. Build without restore (all packages cached)
-dotnet build --no-restore
+dotnet build EShopService.sln --no-restore
 
 # 2. Run all tests
-dotnet test --no-build
+dotnet test EShopService.sln --no-build
 
 # 3. Run only architecture guard tests
-dotnet test --filter "FullyQualifiedName~CleanArchitectureGuardTests"
+dotnet test EShopService.sln --filter "FullyQualifiedName~CleanArchitectureGuardTests"
 ```
 
 **Expected output:**
@@ -370,7 +373,7 @@ Always consult these before coding:
 | Bounded Contexts & ACL Specification | Context Map, Anti-Corruption Layer | `docs/architecture/context-map.md` |
 | REST Resource & Error Catalog | REST transitions, idempotency, RFC 9457 mappings | `docs/architecture/rest-and-error-catalog.md` |
 | Architectural Fitness Functions | FF-01 through FF-07 technical predicates | `docs/architecture/fitness-functions.md` |
-| HTTP API Contract | OpenAPI 3.1 schema, response format | `docs/contracts/openapi-billing.yaml` |
+| HTTP API Contracts | OpenAPI 3.1 routes, DTO schemas, constraints, and response format | `docs/contracts/openapi-*.yaml` |
 
 ---
 

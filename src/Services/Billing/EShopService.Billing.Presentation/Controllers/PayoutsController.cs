@@ -1,35 +1,52 @@
-using Microsoft.AspNetCore.Mvc;
-using EShopService.Billing.Application.CommandHandlers;
+using EShopService.Billing.Application;
+using EShopService.Billing.Application.Ports;
 using EShopService.Billing.Domain.ValueObjects;
-using EShopService.Billing.Presentation.Dtos;
+using EShopService.Billing.Presentation.Contracts;
+using Microsoft.AspNetCore.Mvc;
 
 namespace EShopService.Billing.Presentation.Controllers;
 
 [ApiController]
 [Route("api/v1/payouts")]
-public sealed class PayoutsController : ControllerBase
+public sealed class PayoutsController : IdempotentControllerBase
 {
-    private readonly RequestPayoutCommandHandler _requestPayoutHandler;
+    private readonly IBillingService _billingService;
 
-    public PayoutsController(RequestPayoutCommandHandler requestPayoutHandler)
-        => _requestPayoutHandler = requestPayoutHandler;
+    public PayoutsController(IIdempotencyStore idempotencyStore, IBillingService billingService)
+        : base(idempotencyStore) => _billingService = billingService;
 
-    [HttpPost("disbursements")]
-    public async Task<ActionResult<PayoutResponse>> RequestPayout(
-        [FromBody] RequestPayoutRequest request,
-        [FromHeader(Name = "Idempotency-Key")] Guid idempotencyKey,
+    [HttpPost("disbursements", Name = "requestArtistPayout")]
+    [ProducesResponseType(typeof(PayoutResponseDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetailsDto), StatusCodes.Status503ServiceUnavailable)]
+    public Task<IActionResult> RequestArtistPayout(
+        [FromBody] RequestPayoutRequestDto request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken = default)
     {
         var amount = Money.Of(request.RequestedAmount.Amount, request.RequestedAmount.Currency);
-        var result = await _requestPayoutHandler.HandleAsync(request.ArtistId, amount, idempotencyKey, cancellationToken);
 
-        var response = new PayoutResponse(
-            result.PayoutId,
-            result.ArtistId,
-            new MoneyDto(result.Amount, result.Currency),
-            result.Status,
-            result.RequestedAtUtc);
-
-        return CreatedAtAction(nameof(RequestPayout), response);
+        return ExecuteIdempotentAsync(
+            request,
+            idempotencyKey,
+            StatusCodes.Status201Created,
+            async token =>
+            {
+                var result = await _billingService.RequestArtistPayoutAsync(
+                    request.ArtistId, amount, Guid.Parse(idempotencyKey!), token);
+                return new PayoutResponseDto
+                {
+                    PayoutId = result.PayoutId,
+                    ArtistId = result.ArtistId,
+                    Amount = new MoneyDto { Amount = result.Amount, Currency = result.Currency },
+                    Status = Enum.Parse<PayoutStatusDto>(result.Status),
+                    RequestedAtUtc = result.RequestedAtUtc
+                };
+            },
+            cancellationToken,
+            response => $"/api/v1/payouts/{response.PayoutId:D}");
     }
 }

@@ -51,10 +51,35 @@ public sealed class IdempotencyKeyConflictException : DomainException
     }
 }
 
+public sealed class IdempotencyConflictException : DomainException
+{
+    public IdempotencyConflictException(Guid idempotencyKey)
+        : base("idempotency.payload_mismatch",
+            $"The Idempotency-Key '{idempotencyKey}' was already used with a different request payload.")
+    {
+    }
+}
+
+public sealed class IdempotencyRequestInProgressException : DomainException
+{
+    public IdempotencyRequestInProgressException()
+        : base("idempotency.request_in_progress", "A request with this idempotency key is still being processed.")
+    {
+    }
+}
+
+public sealed class PaymentNotFoundException : DomainException
+{
+    public PaymentNotFoundException(Guid paymentId)
+        : base("billing.payment_not_found", $"Payment with id '{paymentId}' was not found.")
+    {
+    }
+}
+
 public sealed class MissingIdempotencyKeyException : DomainException
 {
     public MissingIdempotencyKeyException()
-        : base("billing.missing_idempotency_key",
+        : base("idempotency.key_required",
             "The Idempotency-Key header is required for this operation.")
     {
     }
@@ -63,8 +88,8 @@ public sealed class MissingIdempotencyKeyException : DomainException
 public sealed class InvalidIdempotencyKeyException : DomainException
 {
     public InvalidIdempotencyKeyException()
-        : base("billing.invalid_idempotency_key",
-            "The Idempotency-Key header must be a valid UUID v4.")
+        : base("idempotency.key_invalid",
+            "The Idempotency-Key header must contain a UUID.")
     {
     }
 }

@@ -1,14 +1,26 @@
-using EShopService.Billing.Domain.ValueObjects;
+using EShopService.Billing.Application.Ports;
 
 namespace EShopService.Billing.Application.QueryHandlers;
 
-public sealed class GetPaymentByIdQueryHandler
+internal sealed class GetPaymentByIdQueryHandler
 {
+    private readonly IBillingRecordStore _recordStore;
+
+    public GetPaymentByIdQueryHandler(IBillingRecordStore recordStore) => _recordStore = recordStore;
+
     public async Task<PaymentDetailsResult?> HandleAsync(Guid paymentId, CancellationToken cancellationToken = default)
     {
-        // TODO: Implement once Payment aggregate is added to domain
-        await Task.CompletedTask;
-        return null;
+        var payment = await _recordStore.GetPaymentByIdAsync(paymentId, cancellationToken);
+        return payment is null
+            ? null
+            : new PaymentDetailsResult(
+                payment.PaymentId,
+                payment.BuyerId,
+                payment.Amount,
+                payment.Currency,
+                payment.Status,
+                payment.InvoiceId,
+                payment.CreatedAtUtc);
     }
 }
 

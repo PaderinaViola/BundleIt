@@ -1,7 +1,7 @@
+using System.Diagnostics;
+using EShopService.Billing.Domain.Exceptions;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
-using EShopService.Billing.Domain.Exceptions;
-using System.Text.Json;
 
 namespace EShopService.Billing.Presentation.Middleware;
 
@@ -20,36 +20,45 @@ internal sealed class DomainExceptionHandler : IExceptionHandler
 
         var statusCode = domainException switch
         {
-            PaymentAmountMismatchException => StatusCodes.Status422UnprocessableEntity,
-            PaymentDeadlineExceededException => StatusCodes.Status422UnprocessableEntity,
-            PaymentDeclinedByProviderException => StatusCodes.Status422UnprocessableEntity,
+            MissingIdempotencyKeyException or InvalidIdempotencyKeyException => StatusCodes.Status400BadRequest,
+            PaymentNotFoundException => StatusCodes.Status404NotFound,
+            IdempotencyRequestInProgressException => StatusCodes.Status409Conflict,
             PaymentGatewayUnavailableException => StatusCodes.Status503ServiceUnavailable,
             _ => StatusCodes.Status422UnprocessableEntity
         };
 
-        var traceId = httpContext.TraceIdentifier;
+        var traceId = Activity.Current?.TraceId.ToHexString() ?? ActivityTraceId.CreateRandom().ToHexString();
+        var errorCode = domainException switch
+        {
+            PaymentAmountMismatchException => "billing.payment_amount_mismatch",
+            PaymentGatewayUnavailableException => "billing.gateway_unavailable",
+            _ => domainException.Code
+        };
         var problemDetails = new ProblemDetails
         {
-            Type = "https://billling-api.eshopservice.local/errors",
+            Type = $"https://bundleit.local/errors/{errorCode}",
             Title = GetTitle(statusCode),
             Status = statusCode,
             Detail = domainException.Message,
             Instance = httpContext.Request.Path,
             Extensions = new Dictionary<string, object?>
             {
-                { "errorCode", domainException.Code },
-                { "traceId", traceId }
+                ["errorCode"] = errorCode,
+                ["traceId"] = traceId
             }
         };
 
         if (statusCode == StatusCodes.Status503ServiceUnavailable)
-        {
             httpContext.Response.Headers["Retry-After"] = "15";
-        }
+        else if (statusCode == StatusCodes.Status409Conflict)
+            httpContext.Response.Headers["Retry-After"] = "2";
 
         httpContext.Response.StatusCode = statusCode;
-        httpContext.Response.ContentType = "application/problem+json";
-        await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
+        await httpContext.Response.WriteAsJsonAsync(
+            problemDetails,
+            options: null,
+            contentType: "application/problem+json",
+            cancellationToken: cancellationToken);
 
         return true;
     }
