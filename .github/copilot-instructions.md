@@ -12,17 +12,18 @@ The `docs/architecture/*.md` specifications are the Single Source of Truth for d
 
 | Artifact | Authority | Path |
 |---|---|---|
-| Domain values and invariants | Value Objects, typed IDs, invariants #1–#17 | `docs/architecture/aggregates-and-invariants.md` |
-| Purchase state machine | Lifecycle transitions T1–T9 and refund rules | `docs/architecture/stateDiagram-purchase.md` |
+| Domain values and invariants | Value Objects, typed IDs, invariants #1â€“#17 | `docs/architecture/aggregates-and-invariants.md` |
+| Purchase state machine | Lifecycle transitions T1â€“T9 and refund rules | `docs/architecture/stateDiagram-purchase.md` |
 | Bounded contexts and ACL | Context boundaries and integration patterns | `docs/architecture/context-map.md` |
 | REST and error catalog | Resource/state design, idempotency execution, RFC 9457 mapping | `docs/architecture/rest-and-error-catalog.md` |
 | Resilience policy calibration | Any Polly v8 / `Microsoft.Extensions.Http.Resilience` pipeline implementation **MUST** use this specification's calibrated layer order and numeric parameters. | `docs/architecture/resilience-policies.md` |
 | Architectural fitness functions | Static and runtime guard predicates, API versioning, and quality thresholds | `docs/architecture/fitness-functions.md` |
 | Decomposition roadmap | Context extraction sequence, database-per-service, and Strangler Fig plan | `docs/architecture/decomposition-roadmap.md` |
 | ADR-003 and NFR scenarios | Cross-context communication and resilience requirements | `docs/architecture/adr-003-decomposition-and-communication.md` |
+| Kafka event topology | Async Kafka topics, `sealed record` integration events (no `*_DTO` suffix), partition keys, and producer/consumer rules | `docs/architecture/kafka-topology.md` |
 | OpenAPI API contracts | Contract-First routes, request/response DTO schemas, JSON Schema constraints, idempotency, and RFC 9457 errors | `docs/contracts/openapi-*.yaml` |
 
-### 1.1 Domain Layer (`*.Domain`) — Absolute Purity
+### 1.1 Domain Layer (`*.Domain`) â€” Absolute Purity
 
 **Domain assemblies (`EShopService.*.Domain` and `BundleIt.SharedKernel`) must have:**
 
@@ -42,7 +43,7 @@ The `docs/architecture/*.md` specifications are the Single Source of Truth for d
 - Private fields with computed properties (`private BundleStatus _status; public bool IsArchived => _status == BundleStatus.Archived;`)
 - Domain exceptions (`public sealed class BundleArchivedException : DomainException { ... }`)
 
-### 1.2 Application Layer (`*.Application`) — CQRS + Encapsulation
+### 1.2 Application Layer (`*.Application`) â€” CQRS + Encapsulation
 
 **Application assemblies must:**
 
@@ -79,7 +80,7 @@ internal sealed class GetAllBundlesQueryHandler
 }
 ```
 
-### 1.3 Infrastructure Layer (`*.Infrastructure`) — ACL + Persistence
+### 1.3 Infrastructure Layer (`*.Infrastructure`) â€” ACL + Persistence
 
 **Infrastructure assemblies must:**
 
@@ -128,7 +129,7 @@ internal sealed class PaymentGatewayTranslator
 }
 ```
 
-### 1.4 Presentation Layer (`*.Presentation`) — Thin Controllers
+### 1.4 Presentation Layer (`*.Presentation`) â€” Thin Controllers
 
 **Controllers must:**
 
@@ -140,7 +141,7 @@ internal sealed class PaymentGatewayTranslator
 
 ### 1.4.1 Domain and translator testing
 
-Use xUnit tests in **Arrange–Act–Assert (AAA)** form. Test domain invariants and translator mappings with real domain/value objects, without mocks for domain or translator logic. Mock only external boundaries when an application/infrastructure test requires isolation.
+Use xUnit tests in **Arrangeâ€“Actâ€“Assert (AAA)** form. Test domain invariants and translator mappings with real domain/value objects, without mocks for domain or translator logic. Mock only external boundaries when an application/infrastructure test requires isolation.
 
 ### 1.5 REST, Idempotency & Error Handling
 
@@ -150,6 +151,11 @@ Use xUnit tests in **Arrange–Act–Assert (AAA)** form. Test domain invariants and
 - Map all exceptions centrally through `IExceptionHandler` to `application/problem+json`; controllers must not catch errors or construct ad-hoc problem responses. Follow the REST/error catalog and OpenAPI contract.
 - **Lab 6 Contract-First alignment:** Maintain 100% alignment with the applicable `docs/contracts/openapi-*.yaml` contract: routes use `/api/v1/...`; JSON property names, required fields, nullable C# types, and every JSON Schema constraint must match. Apply DataAnnotations such as `[Required]`, `[Range]`, `[RegularExpression]`, `[StringLength]`, `[MinLength]`, and `[MaxLength]` where applicable. Serialize string enums with `JsonStringEnumConverter` using the contract's exact enum values. Mutating requests must require `Idempotency-Key`; verify its associated payload by a SHA-256 digest and return RFC 9457 `application/problem+json` errors with a stable `errorCode` for mismatches and other errors.
 - **Integration tests:** Inside `*.IntegrationTests`, never use `UseInMemoryDatabase` or repository/handler mocks (for example, `Mock<IRepository>`). Testcontainers with real SQL Server and Redis containers are mandatory.
+- **Kafka Event-Driven Integration (`docs/architecture/kafka-topology.md`):**
+  1. **Message Key = Partition Key:** Set `Key = integrationEvent.PartitionKey` (`PurchaseId`, or `BundleId` for compacted snapshots) with `Acks = Acks.All` and `EnableIdempotence = true`.
+  2. **Manual Commit After Persistence:** Use `EnableAutoCommit = false`, `EnableAutoOffsetStore = false`, and `PartitionAssignmentStrategy.CooperativeSticky`; call `_consumer.Commit(result)` only after `SaveChangesAsync()` succeeds (deduplicating on `eventId`).
+  3. **Fresh DI Scope per Message:** Create `await using AsyncServiceScope scope = _scopeFactory.CreateAsyncScope();` per message in `BackgroundService` loops; keep Infrastructure Kafka producers/consumers `internal sealed` and integration events free of `*_DTO` suffixes.
+  4. **DLQ for Non-Retriable Errors:** Route `JsonException`/schema poison pills (0 retries) with `x-*` headers to `<topic>.dlq` (`acks = all`) before committing; never route business rejections (`PaymentFailed`, `LicenseIssuanceFailed`) to `.dlq`.
 - **Repo-root CLI commands:** Every CLI command run from the repository root must specify `EShopService.sln` or a single `.csproj` path.
 
 ---
@@ -274,7 +280,7 @@ internal sealed class SqlBundleRepository : IBundleRepository
 | **`Money`** | `decimal` prices | Validates `Amount >= 0`, `Currency` in catalog, rounds to currency minor units | `Money.Of(60m, "EUR")` |
 | **`Quantity`** | `int` counts | Validates `1 <= Value <= 25`, rejects overflow sums | `Quantity.Of(5)` |
 | **`TaxId`** | `string` tax IDs | Country code + number format/checksum validation | `TaxId.Parse("PL", "12345678901")` |
-| **`PaymentDeadline`** | Date pairs | Validates 15 min–24 h duration, both UTC | `PaymentDeadline.Create(startsAt, expiresAt)` |
+| **`PaymentDeadline`** | Date pairs | Validates 15 minâ€“24 h duration, both UTC | `PaymentDeadline.Create(startsAt, expiresAt)` |
 | **`UsageSummary`** | `int` counts | Validates counts `>= 0`, provides `WasOpened`/`WasDownloaded` queries | `usage.RecordView()` |
 
 ### 3.3 Strongly Typed Identifiers
@@ -369,10 +375,11 @@ Always consult these before coding:
 | Document | Authority Over | Path |
 |---|---|---|
 | Ubiquitous Language & Value Objects | Glossary, Lab 2 domain models | `docs/architecture/aggregates-and-invariants.md` |
-| Purchase State Machine & Invariants | Transitions T1–T9, business rules | `docs/architecture/stateDiagram-purchase.md` |
+| Purchase State Machine & Invariants | Transitions T1â€“T9, business rules | `docs/architecture/stateDiagram-purchase.md` |
 | Bounded Contexts & ACL Specification | Context Map, Anti-Corruption Layer | `docs/architecture/context-map.md` |
 | REST Resource & Error Catalog | REST transitions, idempotency, RFC 9457 mappings | `docs/architecture/rest-and-error-catalog.md` |
 | Architectural Fitness Functions | FF-01 through FF-07 technical predicates | `docs/architecture/fitness-functions.md` |
+| Kafka Event Topology | Topics, `sealed record` contracts, partition keys, DLQ & commit rules | `docs/architecture/kafka-topology.md` |
 | HTTP API Contracts | OpenAPI 3.1 routes, DTO schemas, constraints, and response format | `docs/contracts/openapi-*.yaml` |
 
 ---
